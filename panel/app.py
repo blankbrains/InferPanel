@@ -1,0 +1,656 @@
+#!/usr/bin/env python3
+"""Qwen4 本地推理控制台 —— 后端 (FastAPI)
+   提供：实时监控、服务启停、上下文/槽位调参、请求记录、日志尾部
+   仅面向内网使用（无鉴权，建议只在内网开放）
+"""
+from __future__ import annotations
+import json, logging, os, re, subprocess, time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Optional
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, PlainTextResponse
+
+BASE = Path("/data/qwen4")
+LLAMA_DIR = BASE / "llama.cpp"
+LLAMA_BIN = LLAMA_DIR / "build/bin/llama-server"
+LLAMA_URL = "http://127.0.0.1:18080"
+LLAMA_LOG = BASE / "logs/llama.log"
+REQ_LOG = BASE / "logs/requests.jsonl"
+PANEL_LOG = BASE / "logs/panel.log"
+CONF = BASE / "serve.conf"
+PANEL_DIR = Path(__file__).resolve().parent
+ENV = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}")
+
+app = FastAPI(title="Qwen4 Console")
+
+# ---------------------------------------------------------------- panel 自身操作日志
+_logger = logging.getLogger("qwen4.panel")
+_logger.setLevel(logging.INFO)
+_logger.propagate = False
+try:
+    PANEL_LOG.parent.mkdir(parents=True, exist_ok=True)
+    _fh = logging.FileHandler(PANEL_LOG, encoding="utf-8")
+    _fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S"))
+    _logger.addHandler(_fh)
+except Exception:
+    pass
+
+
+def plog(msg: str, level: str = "info"):
+    """写控制台后端日志（/data/qwen4/logs/panel.log）：启动、启停服务、保存配置、异常等"""
+    try:
+        getattr(_logger, level, _logger.info)(msg)
+    except Exception:
+        pass
+
+# ---------------------------------------------------------------- helpers
+def run(cmd: list[str], timeout: float = 6.0):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=ENV)
+        return p.returncode, p.stdout.strip(), p.stderr.strip()
+    except Exception as e:  # noqa
+        return 1, "", str(e)
+
+
+def http_get_json(url: str, timeout: float = 2.0):
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status, json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as e:
+        return 0, str(e)
+
+
+def http_get_text(url: str, timeout: float = 2.0, headers: Optional[dict] = None) -> str:
+    import urllib.request
+    try:
+        req = urllib.request.Request(url, headers=headers or {})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+def tail_file(path: Path, lines: int = 80, max_bytes: int = 400_000) -> list[str]:
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+                f.readline()
+            data = f.read().decode("utf-8", "replace")
+        return data.splitlines()[-lines:]
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------- GPU / CPU
+def gpu_stats() -> dict[str, Any]:
+    q = "name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed,clocks.current.sm"
+    rc, out, _ = run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader,nounits"])
+    if rc != 0 or not out:
+        return {"ok": False}
+    parts = [p.strip() for p in out.splitlines()[0].split(",")]
+    def num(x):
+        try:
+            return float(x)
+        except Exception:
+            return None
+    return {
+        "ok": True,
+        "name": parts[0],
+        "util": num(parts[1]),
+        "mem_used_mib": num(parts[2]),
+        "mem_total_mib": num(parts[3]),
+        "temp": num(parts[4]),
+        "power_w": num(parts[5]),
+        "power_limit_w": num(parts[6]),
+        "fan": num(parts[7]),
+        "clock_sm": num(parts[8]),
+    }
+
+
+_cpu_prev: Optional[tuple[int, int]] = None
+def cpu_pct() -> float:
+    global _cpu_prev
+    try:
+        vals = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:]))
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        total = sum(vals)
+        if _cpu_prev is None:
+            _cpu_prev = (total, idle)
+            return 0.0
+        dt, di = total - _cpu_prev[0], idle - _cpu_prev[1]
+        _cpu_prev = (total, idle)
+        return round(100.0 * (1 - di / dt), 1) if dt > 0 else 0.0
+    except Exception:
+        return 0.0
+
+
+def mem_stats() -> dict[str, float]:
+    info = {}
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        k, v = line.split(":", 1)
+        info[k] = int(v.strip().split()[0])
+    total = info.get("MemTotal", 0) / 1048576
+    avail = info.get("MemAvailable", 0) / 1048576
+    return {"total_gib": round(total, 1), "used_gib": round(total - avail, 1), "avail_gib": round(avail, 1)}
+
+
+# ---------------------------------------------------------------- llama metrics
+_m_prev: Optional[tuple[float, dict[str, float]]] = None
+
+def llama_metrics() -> dict[str, Any]:
+    """读取 llama-server /metrics（prometheus，前缀 llamacpp:），并算瞬时 tok/s"""
+    global _m_prev
+    _key = os.environ.get("LLAMA_INTERNAL_KEY", "")
+    txt = http_get_text(f"{LLAMA_URL}/metrics", timeout=1.5,
+                        headers={"Authorization": f"Bearer {_key}"} if _key else None)
+    vals: dict[str, float] = {}
+    for line in txt.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        try:
+            head, val = line.rsplit(" ", 1)
+            name = head.split("{", 1)[0].strip()
+            vals[name] = vals.get(name, 0.0) + float(val)
+        except Exception:
+            continue
+
+    def g(short: str) -> float:
+        return vals.get(f"llamacpp:{short}", vals.get(short, 0.0))
+
+    pred = g("tokens_predicted_total")
+    prompt = g("prompt_tokens_total")
+    cached = g("prompt_tokens_cached_total")
+    now = time.time()
+    out: dict[str, Any] = {"ok": bool(vals)}
+    # 平均速度：llamacpp:predicted_tokens_seconds 是服务端算的平均吞吐 gauge
+    avg_dec = g("predicted_tokens_seconds")
+    avg_pre = g("prompt_tokens_seconds")
+    if not avg_dec and g("tokens_predicted_seconds_total") > 0:
+        avg_dec = pred / g("tokens_predicted_seconds_total")
+    if not avg_pre and g("prompt_seconds_total") > 0:
+        avg_pre = prompt / g("prompt_seconds_total")
+    if _m_prev and vals:
+        t0, v0 = _m_prev
+        dt = now - t0
+        if dt > 0.2:
+            out["decode_tps"] = round(max(0.0, pred - v0.get("predicted", pred)) / dt, 1)
+            out["prefill_tps"] = round(max(0.0, prompt - v0.get("prompt", prompt)) / dt, 1)
+    if vals:
+        _m_prev = (now, {"predicted": pred, "prompt": prompt})
+    out.update({
+        "decode_tps": round(out.get("decode_tps", 0.0), 1),
+        "prefill_tps": round(out.get("prefill_tps", 0.0), 1),
+        "avg_decode_tps": round(avg_dec, 1),
+        "avg_prefill_tps": round(avg_pre, 1),
+        "prompt_tokens_total": int(prompt),
+        "predicted_tokens_total": int(pred),
+        "cached_tokens_total": int(cached),
+        "cache_hit_ratio": round(cached / prompt, 3) if prompt > 0 else 0.0,
+        "requests_processing": g("requests_processing"),
+        "requests_deferred": g("requests_deferred"),
+    })
+    return out
+
+
+# ---------------------------------------------------------------- config
+DEFAULTS = {
+    "CTX_PER_SLOT": "524288",        # 稳妥默认：1 槽 × 512K（实测占约 33.5 GiB，留足余量）
+    "PARALLEL": "1",
+    "KV_TYPE": "q8_0",
+    "ENGRAM": "cpu",
+    "MTP": "1",                      # 1 开 MTP 投机解码（约 +25% 速度，多占 ~8GiB 显存）/ 0 关
+    "REASONING": "auto",             # auto / on / off（思考模式）
+    "REASONING_EFFORT": "default",   # default / low / high / xhigh / off（Qwen4 模板仅接受这几种）
+    "REASONING_BUDGET": "-1",        # 思考 token 预算：-1 不限，0 立即结束，N 为预算
+    "MAX_OUTPUT": "-1",              # 默认最大输出（请求未带 max_tokens 时的 -n）
+    "SHORT_CTX_PER_SLOT": "131072",
+    "SHORT_PARALLEL": "2",
+    "MIN_FREE_FOR_LONG": "42000",
+}
+REASONING_MODES = ("auto", "on", "off")
+REASONING_EFFORTS = ("default", "low", "high", "xhigh", "off")
+VRAM_LIMIT_GIB = 46.5
+
+# KV cache 精度档位 → (K 类型, V 类型)；f16=1.0，q8_0≈0.55，q4_0≈0.30（相对 f16 的每 token 字节系数）
+KV_TYPES = {
+    "q8_0": ("q8_0", "q8_0"),
+    "q8_0+q4_0": ("q8_0", "q4_0"),
+    "q4_0": ("q4_0", "q4_0"),
+    "f16": ("f16", "f16"),
+}
+KV_FACTOR = {"f16": 1.0, "q8_0": 0.55, "q4_0": 0.30}
+
+def read_conf() -> dict[str, str]:
+    d = dict(DEFAULTS)
+    try:
+        for line in CONF.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            d[k.strip()] = v.strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return d
+
+
+def write_conf(d: dict[str, str]):
+    lines = ["# Qwen4 llama-server 运行参数（由控制台写入）"]
+    lines += [f"{k}={d[k]}" for k in DEFAULTS if k in d]
+    CONF.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def model_files() -> dict[str, Any]:
+    qdir = BASE / "models/UD-Q4_K_XL"
+    files = sorted(qdir.glob("*.gguf"))
+    sizes = [f.stat().st_size for f in files]
+    main = sum(sizes[:-1]) if len(sizes) > 1 else (sizes[0] if sizes else 0)
+    engram = sizes[-1] if len(sizes) > 1 else 0
+    mm = BASE / "models/mmproj-BF16.gguf"
+    mm_size = mm.stat().st_size if mm.exists() else 0
+    return {"main": main, "engram": engram, "mmproj": mm_size, "files": [f.name for f in files]}
+
+
+# 以下系数均按 2026-12-20 llama.cpp 实测（-lv 4 内存明细 + 实际进程占用）标定：
+MAIN_KV_F16_B = 25920      # 主 KV(20480) + 稀疏注意力索引器(5440) 每 token 字节数（f16 口径）
+DRAFT_KV_F16_B = 2560      # MTP 草稿上下文的 KV+索引器：f16，每 token 字节数
+DRAFT_MODEL_B = 0.84 * 2**30   # MTP 草稿模型权重 ~861 MiB
+COMPUTE_PER_SLOT_B = 1.0 * 2**30  # 每槽计算缓冲：主模型 1 GiB/slot，开启 MTP 时草稿再 1 GiB/slot
+RECURRENT_PER_SLOT_B = 70 * 2**20 # 每槽线性注意力循环状态 ~70 MiB
+MISC_B = 0.5 * 2**30       # 运行时杂项固定开销
+
+
+def estimate(cfg: dict[str, str]) -> dict[str, Any]:
+    """估算目标档位实际显存占用（GiB）。基于实测：权重的 engram 表默认在内存，不计入；
+    计入主 KV+索引器、MTP 草稿 KV/权重/计算缓冲、每槽计算缓冲与余量校验。"""
+    mf = model_files()
+    per = int(cfg["CTX_PER_SLOT"]); par = int(cfg["PARALLEL"])
+    total_ctx = per * par
+    kt, vt = KV_TYPES.get(cfg["KV_TYPE"], ("q8_0", "q8_0"))
+    kv_f = (KV_FACTOR[kt] + KV_FACTOR[vt]) / 2
+    mtp = str(cfg.get("MTP", "1")) != "0"
+    weights = mf["main"] + mf["mmproj"] + (mf["engram"] if cfg["ENGRAM"] == "gpu" else 0)
+    kv_main = total_ctx * MAIN_KV_F16_B * kv_f
+    draft = (DRAFT_MODEL_B + total_ctx * DRAFT_KV_F16_B) if mtp else 0
+    compute = par * COMPUTE_PER_SLOT_B * (2 if mtp else 1)
+    rs = par * RECURRENT_PER_SLOT_B
+    total = weights + kv_main + draft + compute + rs + MISC_B
+    return {
+        "weights_gib": round(weights / 2**30, 2),
+        "kv_gib": round(kv_main / 2**30, 2),
+        "draft_gib": round(draft / 2**30, 2),
+        "compute_gib": round((compute + rs) / 2**30, 2),
+        "overhead_gib": round((MISC_B) / 2**30, 2),
+        "misc_gib": round(MISC_B / 2**30, 2),
+        "total_gib": round(total / 2**30, 2),
+        "total_ctx": total_ctx,
+        "mtp": mtp,
+    }
+
+
+def profile_runtime() -> dict[str, Any]:
+    """从 llama.log 最后一条 start_llama 行解析实际生效的 profile"""
+    prof = {"mode": None, "slots": None, "per_slot": None, "total_ctx": None, "free_mib": None}
+    for line in reversed(tail_file(LLAMA_LOG, 4000, 800_000)):
+        m = re.search(r"start_llama: free=(\d+)MiB mode=(\w+) slots=(\d+) per_slot=(\d+) total_ctx=(\d+)", line)
+        if m:
+            prof.update({"free_mib": int(m.group(1)), "mode": m.group(2), "slots": int(m.group(3)),
+                         "per_slot": int(m.group(4)), "total_ctx": int(m.group(5))})
+            break
+    return prof
+
+
+# ---------------------------------------------------------------- requests
+_req_cache: dict[str, Any] = {"key": None, "rows": []}
+
+
+def load_requests() -> list[dict[str, Any]]:
+    """读取 requests.jsonl 全量（按 mtime+size 缓存，避免每次轮询重复解析）；按时间升序返回"""
+    try:
+        st = REQ_LOG.stat()
+    except Exception:
+        return []
+    key = (st.st_mtime_ns, st.st_size)
+    if _req_cache.get("key") == key:
+        return _req_cache["rows"]
+    rows: list[dict[str, Any]] = []
+    for ln in tail_file(REQ_LOG, 200000, 64_000_000):
+        try:
+            r = json.loads(ln)
+        except Exception:
+            continue
+        if isinstance(r, dict):
+            rows.append(r)
+    _req_cache.update({"key": key, "rows": rows})
+    return rows
+
+
+def _req_num(r: dict[str, Any], k: str) -> int:
+    try:
+        return int(r.get(k) or 0)
+    except Exception:
+        return 0
+
+
+def req_totals() -> dict[str, Any]:
+    tot = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "errors": 0}
+    for r in load_requests():
+        tot["requests"] += 1
+        if r.get("status") == "error":
+            tot["errors"] += 1
+        p = _req_num(r, "prompt_tokens")
+        c = _req_num(r, "completion_tokens")
+        tot["prompt_tokens"] += p
+        tot["completion_tokens"] += c
+        tot["cached_tokens"] += _req_num(r, "cached_tokens")
+    tot["total_tokens"] = tot["prompt_tokens"] + tot["completion_tokens"]
+    return tot
+
+
+# ---------------------------------------------------------------- token 统计
+COST_IN_PER_M = 0.4   # Qwen4-35B-A3B 云端参考价（元 / 百万输入 token）
+COST_OUT_PER_M = 2.4  # Qwen4-35B-A3B 云端参考价（元 / 百万输出 token）
+
+
+def _blank_bucket() -> dict[str, Any]:
+    return {"requests": 0, "ok": 0, "errors": 0, "prompt": 0, "completion": 0, "total": 0,
+            "cached": 0, "duration": 0.0}
+
+
+def _add_bucket(b: dict[str, Any], r: dict[str, Any]):
+    b["requests"] += 1
+    if r.get("status") == "error":
+        b["errors"] += 1
+    else:
+        b["ok"] += 1
+    p = _req_num(r, "prompt_tokens"); c = _req_num(r, "completion_tokens")
+    b["prompt"] += p
+    b["completion"] += c
+    b["total"] += int(r.get("total_tokens") or (p + c))
+    b["cached"] += _req_num(r, "cached_tokens")
+    try:
+        b["duration"] += float(r.get("duration_s") or 0)
+    except Exception:
+        pass
+
+
+def _bucket_out(b: dict[str, Any]) -> dict[str, Any]:
+    out = dict(b)
+    out["duration"] = round(b["duration"], 2)
+    out["avg_total"] = round(b["total"] / b["requests"], 1) if b["requests"] else 0
+    out["avg_duration_s"] = round(b["duration"] / b["requests"], 2) if b["requests"] else 0
+    out["cache_ratio"] = round(b["cached"] / b["prompt"], 4) if b["prompt"] else 0
+    out["cost_ref_cny"] = round(b["prompt"] / 1e6 * COST_IN_PER_M + b["completion"] / 1e6 * COST_OUT_PER_M, 4)
+    return out
+
+
+def token_stats(days: int = 14) -> dict[str, Any]:
+    rows = load_requests()
+    now = time.time()
+    today_d = datetime.fromtimestamp(now).date()
+    yday_d = today_d - timedelta(days=1)
+    day_keys = [(today_d - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+    daily_map = {k: _blank_bucket() for k in day_keys}
+    hourly = [_blank_bucket() for _ in range(24)]
+    td, yd = _blank_bucket(), _blank_bucket()
+    d7, d30, all_b = _blank_bucket(), _blank_bucket(), _blank_bucket()
+    models_map: dict[str, dict[str, Any]] = {}
+    today_rows: list[dict[str, Any]] = []
+
+    for r in rows:
+        ts = float(r.get("ts") or 0)
+        if ts <= 0:
+            continue
+        _add_bucket(all_b, r)
+        if now - ts <= 7 * 86400:
+            _add_bucket(d7, r)
+        if now - ts <= 30 * 86400:
+            _add_bucket(d30, r)
+        try:
+            day = datetime.fromtimestamp(ts).date()
+        except Exception:
+            continue
+        k = day.isoformat()
+        if k in daily_map:
+            _add_bucket(daily_map[k], r)
+        if day == today_d:
+            _add_bucket(td, r)
+            _add_bucket(hourly[datetime.fromtimestamp(ts).hour], r)
+            today_rows.append(r)
+        elif day == yday_d:
+            _add_bucket(yd, r)
+        m = r.get("model") or "unknown"
+        if m not in models_map:
+            models_map[m] = _blank_bucket()
+        _add_bucket(models_map[m], r)
+
+    daily = [dict(date=k, **_bucket_out(daily_map[k])) for k in day_keys]
+    models = sorted((dict(model=m, **_bucket_out(b)) for m, b in models_map.items()),
+                    key=lambda x: x["total"], reverse=True)
+    top_today = sorted(today_rows, key=lambda x: int(x.get("total_tokens") or 0), reverse=True)[:8]
+    return {
+        "now": now,
+        "today": today_d.isoformat(),
+        "days": days,
+        "today_stats": _bucket_out(td),
+        "yesterday_stats": _bucket_out(yd),
+        "last7": _bucket_out(d7),
+        "last30": _bucket_out(d30),
+        "all": _bucket_out(all_b),
+        "daily": daily,
+        "hourly": [dict(hour=h, **_bucket_out(hourly[h])) for h in range(24)],
+        "models": models,
+        "top_today": top_today,
+        "cost_ref": {"in_per_m": COST_IN_PER_M, "out_per_m": COST_OUT_PER_M},
+        "cost_note": "按 Qwen4-35B-A3B 云端单价估算：输入 ¥0.4 / 百万 tokens，输出 ¥2.4 / 百万 tokens（仅作参考）",
+    }
+
+
+# ---------------------------------------------------------------- API
+@app.get("/")
+def index():
+    return FileResponse(PANEL_DIR / "index.html")
+
+
+@app.get("/api/live")
+def live():
+    _, act, _ = run(["systemctl", "--user", "is-active", "qwen4-llama.service"])
+    _, gw_act, _ = run(["systemctl", "--user", "is-active", "qwen4-gateway.service"])
+    code_h, _ = http_get_json(f"{LLAMA_URL}/health", timeout=1.0)
+    cfg = read_conf()
+    prof = profile_runtime()
+    return {
+        "ts": time.time(),
+        "llama": {"active": act == "active", "health": "ok" if code_h == 200 else ("starting" if act == "active" else "down")},
+        "gateway": {"active": gw_act == "active"},
+        "gpu": gpu_stats(),
+        "sys": {"cpu": cpu_pct(), "mem": mem_stats()},
+        "metrics": llama_metrics(),
+        "profile": prof,
+        "config": cfg,
+        "estimate": estimate(cfg),
+        "totals": req_totals(),
+    }
+
+
+@app.get("/api/requests")
+def api_requests(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
+    status: str = Query("all"),
+    q: str = Query(""),
+):
+    """分页请求记录（新的在前），可按成功/失败筛选与关键字搜索；每行包含完整字段供详情查看"""
+    rows = list(reversed(load_requests()))
+    all_rows = rows
+    ok_n = sum(1 for r in rows if r.get("status") != "error")
+    err_n = len(rows) - ok_n
+    if status in ("ok", "error"):
+        want_err = status == "error"
+        rows = [r for r in rows if (r.get("status") == "error") == want_err]
+    if q.strip():
+        qq = q.strip().lower()
+        rows = [r for r in rows if qq in json.dumps(r, ensure_ascii=False).lower()]
+    total = len(rows)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {
+        "rows": rows[start:start + page_size],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+        "all_total": len(all_rows),
+        "ok_total": ok_n,
+        "error_total": err_n,
+        "totals": req_totals(),
+    }
+
+
+@app.get("/api/tokens")
+def api_tokens(days: int = Query(14, ge=7, le=60)):
+    return token_stats(days)
+
+
+@app.get("/api/logs")
+def api_logs(name: str = "llama", lines: int = Query(120, ge=10, le=2000)):
+    if name == "llama":
+        return PlainTextResponse("\n".join(tail_file(LLAMA_LOG, lines)))
+    if name == "panel":
+        return PlainTextResponse("\n".join(tail_file(PANEL_LOG, lines)))
+    if name == "gateway":
+        rc, out, err = run(["journalctl", "--user", "-u", "qwen4-gateway.service", "-n", str(lines),
+                            "--no-pager", "-o", "short-iso"], timeout=8)
+        txt = out or err or "（网关暂无日志）"
+        return PlainTextResponse(txt)
+    raise HTTPException(400, "unknown log")
+
+
+def svc_state(unit: str) -> str:
+    _, out, _ = run(["systemctl", "--user", "is-active", unit], timeout=5)
+    return (out.splitlines() or [""])[0].strip() or "unknown"
+
+
+def await_state(unit: str, want: str, timeout: float = 12.0) -> bool:
+    """本机 systemd 249 的 systemctl 退出码不可靠（成功也返回 1），统一以状态轮询为准"""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        st = svc_state(unit)
+        if want == "active" and st == "active":
+            return True
+        if want == "inactive" and st in ("inactive", "failed", "deactivating"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+@app.post("/api/service")
+def api_service(payload: dict):
+    name = payload.get("name")
+    action = payload.get("action")
+    if name not in ("llama", "gateway"):
+        raise HTTPException(400, "name must be llama|gateway")
+    if action not in ("start", "stop", "restart"):
+        raise HTTPException(400, "action must be start|stop|restart")
+    unit = f"qwen4-{name}.service"
+    plog(f"[服务] 收到指令：{action} {unit}")
+    _, out, err = run(["systemctl", "--user", action, unit], timeout=25)
+    want = "inactive" if action == "stop" else "active"
+    ok = await_state(unit, want, 12.0)
+    st = svc_state(unit)
+    if ok:
+        plog(f"[服务] {action} {unit} 完成，当前状态 {st}")
+    else:
+        plog(f"[服务] {action} {unit} 未达预期，当前状态 {st}；stderr={err[:200]}", "warning")
+    return {"ok": ok, "action": action, "state": st, "stdout": out, "stderr": err}
+
+
+def build_candidate(payload: dict) -> tuple[dict[str, str], dict[str, float]]:
+    """把请求参数合并到当前配置并做全部校验（不落盘）"""
+    cfg = read_conf()
+    try:
+        per = int(payload.get("CTX_PER_SLOT", cfg["CTX_PER_SLOT"]))
+        par = int(payload.get("PARALLEL", cfg["PARALLEL"]))
+        kv = str(payload.get("KV_TYPE", cfg["KV_TYPE"]))
+        eng = str(payload.get("ENGRAM", cfg["ENGRAM"]))
+        rea = str(payload.get("REASONING", cfg["REASONING"]))
+        eff = str(payload.get("REASONING_EFFORT", cfg["REASONING_EFFORT"]))
+        bud = int(payload.get("REASONING_BUDGET", cfg["REASONING_BUDGET"]))
+        nmax = int(payload.get("MAX_OUTPUT", cfg["MAX_OUTPUT"]))
+        mtp = str(payload.get("MTP", cfg.get("MTP", "1")))
+    except Exception:
+        raise HTTPException(400, "参数格式错误")
+    if not (16384 <= per <= 1048576):
+        raise HTTPException(400, "每槽上下文需在 16K ~ 1M（1,048,576）之间")
+    if per % 4096 != 0:
+        raise HTTPException(400, "每槽上下文需为 4096 的整数倍")
+    if not (1 <= par <= 8):
+        raise HTTPException(400, "槽位数需在 1 ~ 8 之间")
+    if per * par > 4 * 1048576:
+        raise HTTPException(400, "总上下文过大（上限 4M）")
+    if kv not in KV_TYPES:
+        raise HTTPException(400, "KV_TYPE 只支持 " + " / ".join(KV_TYPES.keys()))
+    if eng not in ("cpu", "gpu"):
+        raise HTTPException(400, "ENGRAM 只支持 cpu / gpu")
+    if rea not in REASONING_MODES:
+        raise HTTPException(400, "思考模式只支持 auto / on / off")
+    if eff not in REASONING_EFFORTS:
+        raise HTTPException(400, "思考强度只支持 default / low / high / xhigh / off（Qwen4 模板仅接受 low/high/xhigh/off）")
+    if not (-1 <= bud <= 1048576):
+        raise HTTPException(400, "思考预算需在 -1（不限）~ 1,048,576 之间")
+    if nmax != -1 and not (1 <= nmax <= 524288):
+        raise HTTPException(400, "输出上限需为 -1（不限）或 1 ~ 524,288")
+    if mtp not in ("0", "1"):
+        raise HTTPException(400, "MTP 开关只支持 1（开）或 0（关）")
+    cfg.update({
+        "CTX_PER_SLOT": str(per), "PARALLEL": str(par), "KV_TYPE": kv, "ENGRAM": eng, "MTP": mtp,
+        "REASONING": rea, "REASONING_EFFORT": eff, "REASONING_BUDGET": str(bud), "MAX_OUTPUT": str(nmax),
+    })
+    return cfg, estimate(cfg)
+
+
+@app.post("/api/config/preview")
+def api_config_preview(payload: dict):
+    cfg, est = build_candidate(payload)
+    return {"ok": True, "config": cfg, "estimate": est, "limit_gib": VRAM_LIMIT_GIB, "fits": est["total_gib"] <= VRAM_LIMIT_GIB}
+
+
+@app.post("/api/config")
+def api_config(payload: dict):
+    try:
+        cfg, est = build_candidate(payload)
+    except HTTPException as e:
+        plog(f"[配置] 保存被拒（校验失败）：{e.detail}", "warning")
+        raise
+    if est["total_gib"] > VRAM_LIMIT_GIB:
+        msg = (f"估算显存 {est['total_gib']} GiB 超过 {VRAM_LIMIT_GIB} GiB 安全线（实测标定口径：含索引器 KV / "
+               f"MTP 草稿 / 计算缓冲），请减小上下文或槽位、关闭 MTP 或改用 q4_0 KV")
+        plog(f"[配置] 保存被拒（超显存安全线）：{msg}", "warning")
+        raise HTTPException(400, msg)
+    write_conf(cfg)
+    plog(f"[配置] 已保存：{cfg['PARALLEL']} 槽 × {cfg['CTX_PER_SLOT']}（总 {int(cfg['PARALLEL']) * int(cfg['CTX_PER_SLOT'])}）"
+         f"，KV={cfg['KV_TYPE']}，engram={cfg['ENGRAM']}，MTP={cfg['MTP']}，思考={cfg['REASONING']}/{cfg['REASONING_EFFORT']}"
+         f"，预算={cfg['REASONING_BUDGET']}，最大输出={cfg['MAX_OUTPUT']}，估算 {est['total_gib']} GiB")
+    result = {"ok": True, "config": cfg, "estimate": est}
+    if payload.get("apply", True):
+        run(["systemctl", "--user", "restart", "qwen4-llama.service"], timeout=25)
+        result["restarted"] = await_state("qwen4-llama.service", "active", 10.0)
+        plog(f"[配置] 已重启 qwen4-llama.service（状态轮询 {'通过' if result['restarted'] else '超时'}）",
+             "info" if result["restarted"] else "warning")
+    return result
+
+
+@app.get("/api/config")
+def api_get_config():
+    cfg = read_conf()
+    return {"config": cfg, "estimate": estimate(cfg), "profile": profile_runtime()}
+
+
+@app.on_event("startup")
+def _on_startup():
+    plog(f"控制台后端启动（pid={os.getpid()}，监听 :3080）；面板操作记录开始写入本文件")

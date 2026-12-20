@@ -1,0 +1,1196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Qwen4 控制台 · 本地推理面板</title>
+<style>
+:root{
+  --bg:#0a0e13; --panel:#0e141b; --card:#121a23; --card2:#0f161e; --line:#1d2937;
+  --txt:#e6edf3; --muted:#8b98a5; --dim:#5d6b7a;
+  --green:#3fb950; --blue:#58a6ff; --amber:#d29922; --red:#f85149; --purple:#bc8cff; --teal:#39c5cf;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--txt);font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-size:14px;line-height:1.5}
+a{color:var(--blue)}
+.layout{display:flex;min-height:100vh}
+/* sidebar */
+.side{width:216px;flex:0 0 216px;background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 6px 14px}
+.logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#2ea043,#1f6feb);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:#fff}
+.brand h1{font-size:15px;margin:0;font-weight:600}
+.brand small{display:block;color:var(--muted);font-size:11px;font-weight:400}
+.nav-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:var(--muted);cursor:pointer;border:1px solid transparent;background:none;width:100%;text-align:left;font-size:13.5px}
+.nav-item:hover{background:#141d27;color:var(--txt)}
+.nav-item.active{background:#16222e;color:var(--txt);border-color:#22303f}
+.nav-item svg{width:16px;height:16px;flex:0 0 16px}
+.side-foot{margin-top:auto;border-top:1px solid var(--line);padding-top:12px;font-size:12px;color:var(--muted)}
+.side-foot .mname{color:var(--txt);font-weight:600;font-size:13px}
+.side-foot .row{display:flex;justify-content:space-between;margin-top:4px}
+/* main */
+.main{flex:1;min-width:0;padding:22px 26px 40px;max-width:1320px}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;gap:12px;flex-wrap:wrap}
+.top h2{margin:0;font-size:18px;font-weight:600}
+.pills{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:4px 11px;font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block}
+.dot.ok{background:var(--green);box-shadow:0 0 0 3px rgba(63,185,80,.15)}
+.dot.warn{background:var(--amber);box-shadow:0 0 0 3px rgba(210,153,34,.15)}
+.dot.err{background:var(--red);box-shadow:0 0 0 3px rgba(248,81,73,.15)}
+/* cards */
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.card h3{margin:0 0 10px;font-size:13.5px;font-weight:600;color:var(--txt);display:flex;align-items:center;gap:8px}
+.card h3 .sub{color:var(--muted);font-weight:400;font-size:12px}
+.statusbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px;flex-wrap:wrap}
+.st-left{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.st-badge{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+.st-title{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
+.st-sub{color:var(--muted);font-size:12px;margin-top:2px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:#16202b;color:var(--txt);border-radius:8px;padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit}
+.btn:hover{background:#1c2936}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+.btn.primary:hover{background:#388bfd}
+.btn.danger{color:#ffb4ae;border-color:#5c2320}
+.btn.danger:hover{background:#2a1513}
+.btn.green{color:#7ee787;border-color:#1f4426}
+.btn.green:hover{background:#12251a}
+.btn.sm{padding:4px 10px;font-size:12px;border-radius:7px}
+.grid6{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);gap:12px;margin-top:12px}
+.mt{margin-top:12px}
+.metric{position:relative;overflow:hidden}
+.metric .lab{font-size:12px;color:var(--muted);display:flex;justify-content:space-between}
+.metric .val{font-size:26px;font-weight:600;letter-spacing:-.3px;margin-top:6px;font-variant-numeric:tabular-nums}
+.metric .val small{font-size:12px;color:var(--muted);font-weight:400;margin-left:3px}
+.metric .sub{font-size:11.5px;color:var(--dim);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{height:4px;border-radius:2px;background:#1b2734;margin-top:9px;overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:2px;background:var(--green);width:0;transition:width .4s}
+.bar.blue>i{background:var(--blue)} .bar.amber>i{background:var(--amber)} .bar.purple>i{background:var(--purple)}
+canvas{width:100%;display:block}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.flex{display:flex;justify-content:space-between;align-items:center}
+.donut-wrap{display:flex;gap:18px;align-items:center}
+.kv{font-size:12.5px;color:var(--muted)}
+.kv b{color:var(--txt);font-weight:500}
+.kv-row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed #1a2532}
+.kv-row:last-child{border-bottom:none}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{color:var(--muted);font-weight:500;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid #16212c;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:none}
+td.num,th.num{text-align:right}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;border:1px solid var(--line);color:var(--muted)}
+.tag.ok{color:#7ee787;border-color:#1f4426;background:#0f1f14}
+.tag.err{color:#ffb4ae;border-color:#5c2320;background:#231110}
+.empty{color:var(--dim);text-align:center;padding:22px 0}
+/* config */
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 22px}
+.field label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px}
+.field .hint{font-size:11.5px;color:var(--dim);margin-top:5px}
+select,input[type=number]{width:100%;background:#0c1319;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 10px;font-size:13.5px;font-family:inherit;outline:none}
+select:focus,input:focus{border-color:#2f6feb}
+.preset-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.preset{border:1px solid var(--line);background:#0f1720;color:var(--muted);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;font-family:inherit}
+.preset:hover{color:var(--txt);border-color:#2c3d50}
+.summary{background:var(--card2);border:1px dashed var(--line);border-radius:10px;padding:12px 14px;font-size:12.5px;color:var(--muted);line-height:1.9}
+.summary b{color:var(--txt);font-weight:500}
+.warnline{color:var(--amber)}
+.errline{color:var(--red)}
+pre.log{background:#0a1016;border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.55;color:#b6c2cf;overflow:auto;max-height:64vh;white-space:pre-wrap;word-break:break-all;margin:0;font-family:Consolas,"Cascadia Mono",Menlo,monospace}
+/* requests / pagination / modal */
+.filter-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.filter-row input[type=text],.filter-row input:not([type]){background:#0c1319;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 10px;font-size:13px;font-family:inherit;outline:none;min-width:220px;flex:1;max-width:380px}
+.filter-row input:focus{border-color:#2f6feb}
+.pager{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px}
+.pager .btn.sm{padding:4px 10px;min-width:34px}
+.pager .dim{color:var(--dim);font-size:12px;padding:0 2px}
+.pager .spacer{flex:1}
+tr.clickable{cursor:pointer}
+tr.clickable:hover td{background:#142030}
+.btn.link{background:none;border:none;color:var(--blue);padding:2px 4px;font-size:12px}
+.btn.link:hover{text-decoration:underline}
+.modal{position:fixed;inset:0;background:rgba(2,6,10,.72);display:none;align-items:flex-start;justify-content:center;padding:48px 20px;z-index:60;overflow-y:auto}
+.modal.open{display:flex}
+.modal-card{background:var(--card);border:1px solid #26374a;border-radius:14px;width:min(880px,100%);padding:18px 20px 20px;box-shadow:0 20px 60px rgba(0,0,0,.55)}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.modal-head b{font-size:15px}
+.detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px;margin-bottom:12px}
+.detail-item{background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-width:0}
+.detail-item .k{font-size:11px;color:var(--dim);margin-bottom:2px}
+.detail-item .v{font-size:13px;color:var(--txt);word-break:break-all;font-variant-numeric:tabular-nums}
+.detail-sec{font-size:12px;color:var(--muted);margin:14px 0 6px;font-weight:600;letter-spacing:.2px}
+.preview-box{background:#0a1016;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:12.5px;color:#c3ced9;white-space:pre-wrap;word-break:break-word;max-height:150px;overflow:auto;line-height:1.6}
+.jsonbox{background:#0a1016;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:11.5px;color:#9fb0c2;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;font-family:Consolas,Menlo,monospace;margin:0}
+details{margin-top:12px}
+details summary{cursor:pointer;color:var(--muted);font-size:12px}
+/* token page */
+.tok-charts{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.chart-wrap{position:relative}
+.chart-tip{position:absolute;pointer-events:none;background:#182330;border:1px solid #2b3d50;border-radius:8px;padding:7px 10px;font-size:12px;color:var(--txt);white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45);display:none;z-index:5;line-height:1.6}
+.tok-donut{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.tok-legend{flex:1;min-width:160px}
+.tok-legend .lg{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px dashed #1a2532;font-size:12.5px;color:var(--muted)}
+.tok-legend .lg:last-child{border-bottom:none}
+.tok-legend .lg i{width:9px;height:9px;border-radius:2px;flex:0 0 9px}
+.tok-legend .lg b{margin-left:auto;color:var(--txt);font-weight:500;font-variant-numeric:tabular-nums}
+.delta-up{color:#58a6ff}.delta-down{color:var(--muted)}
+.help-tip{font-size:11.5px;color:var(--dim);margin-top:6px;line-height:1.6}
+/* tabs */
+.tab{display:none}
+.tab.active{display:block}
+/* toast */
+#toast{position:fixed;right:22px;bottom:22px;display:flex;flex-direction:column;gap:8px;z-index:99}
+.tmsg{background:#182330;border:1px solid #2b3d50;color:var(--txt);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 8px 26px rgba(0,0,0,.4);max-width:420px}
+.tmsg.ok{border-color:#1f4426}.tmsg.err{border-color:#5c2320}
+@media (max-width:1080px){.grid6{grid-template-columns:repeat(3,minmax(0,1fr))}.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:1fr}}
+@media (max-width:760px){.side{display:none}.main{padding:16px}.grid6{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">Q4</div>
+      <div><h1>Qwen4 控制台<small>本地推理 · 监控面板</small></h1></div>
+    </div>
+    <button class="nav-item active" data-tab="monitor">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>监控总览</button>
+    <button class="nav-item" data-tab="requests">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>请求记录</button>
+    <button class="nav-item" data-tab="tokens">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><rect x="7" y="11" width="3" height="5"/><rect x="12" y="7" width="3" height="9"/><rect x="17" y="4" width="3" height="12"/></svg>Token 统计</button>
+    <button class="nav-item" data-tab="config">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>参数配置</button>
+    <button class="nav-item" data-tab="logs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>运行日志</button>
+    <div class="side-foot">
+      <div class="mname">Qwen4-35B-A3B</div>
+      <div class="row"><span>量化</span><span>UD-Q4_K_XL</span></div>
+      <div class="row"><span>显存</span><span id="sbGpu">48 GiB</span></div>
+      <div class="row"><span>服务</span><span id="sbState">—</span></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <h2 id="pageTitle">监控总览</h2>
+      <div class="pills">
+        <span class="pill"><span class="dot" id="pillLlama"></span>推理服务 <span id="pillLlamaTxt">—</span></span>
+        <span class="pill"><span class="dot" id="pillGw"></span>网关 :4000 <span id="pillGwTxt">—</span></span>
+        <span class="pill" id="clock">--:--:--</span>
+      </div>
+    </div>
+
+    <!-- ===================== 监控 ===================== -->
+    <section class="tab active" id="tab-monitor">
+      <div class="card statusbar">
+        <div class="st-left">
+          <div>
+            <div class="st-title"><span class="dot" id="stDot"></span><span id="stText">加载中…</span></div>
+            <div class="st-sub" id="stSub">—</div>
+          </div>
+        </div>
+        <div class="btns">
+          <button class="btn green" id="btnStart">启动模型服务</button>
+          <button class="btn danger" id="btnStop">关闭模型服务</button>
+          <button class="btn primary" id="btnRestart">重启</button>
+          <button class="btn" id="btnGwRestart">重启网关</button>
+        </div>
+      </div>
+
+      <div class="grid6">
+        <div class="card metric"><div class="lab"><span>解码速度</span><span>tok/s</span></div><div class="val" id="mDecode">0<small>tok/s</small></div><div class="sub" id="mDecodeSub">瞬时生成速度</div></div>
+        <div class="card metric"><div class="lab"><span>预填充速度</span><span>tok/s</span></div><div class="val" id="mPrefill">0<small>tok/s</small></div><div class="sub" id="mPrefillSub">提示词处理速度</div></div>
+        <div class="card metric"><div class="lab"><span>GPU 利用率</span><span>%</span></div><div class="val" id="mGpu">—<small>%</small></div><div class="sub" id="mGpuSub">—</div><div class="bar"><i id="barGpu"></i></div></div>
+        <div class="card metric"><div class="lab"><span>显存占用</span><span id="mMemTotal">—</span></div><div class="val" id="mMem">—</div><div class="sub" id="mMemSub">—</div><div class="bar blue"><i id="barMem"></i></div></div>
+        <div class="card metric"><div class="lab"><span>GPU 温度</span><span>°C</span></div><div class="val" id="mTemp">—<small>°C</small></div><div class="sub" id="mTempSub">—</div><div class="bar amber"><i id="barTemp"></i></div></div>
+        <div class="card metric"><div class="lab"><span>功耗</span><span>W</span></div><div class="val" id="mPower">—<small>W</small></div><div class="sub" id="mPowerSub">—</div><div class="bar purple"><i id="barPower"></i></div></div>
+      </div>
+
+      <div class="grid4 mt">
+        <div class="card metric"><div class="lab"><span>CPU 占用</span><span>%</span></div><div class="val" id="mCpu">—<small>%</small></div><div class="sub">系统总占用</div><div class="bar"><i id="barCpu"></i></div></div>
+        <div class="card metric"><div class="lab"><span>系统内存</span><span id="mSysMemTotal">—</span></div><div class="val" id="mSysMem">—</div><div class="sub">engram 表放 CPU 内存时用这块</div><div class="bar blue"><i id="barSysMem"></i></div></div>
+        <div class="card metric"><div class="lab"><span>累计请求</span><span>次</span></div><div class="val" id="mReqs">0</div><div class="sub" id="mReqsSub">经网关的调用</div></div>
+        <div class="card metric"><div class="lab"><span>累计 Token</span><span>提示 + 输出</span></div><div class="val" id="mTokens">0</div><div class="sub" id="mTokensSub">—</div></div>
+      </div>
+
+      <div class="card mt">
+        <h3>实时曲线 <span class="sub">最近 5 分钟 · 每 2 秒采样</span>
+          <span class="legend" style="margin-left:auto">
+            <span><i style="background:var(--green)"></i>GPU 利用率 %</span>
+            <span><i style="background:var(--blue)"></i>显存 %</span>
+            <span><i style="background:var(--purple)"></i>解码 tok/s</span>
+          </span>
+        </h3>
+        <canvas id="chart" height="220"></canvas>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h3>上下文与槽位</h3>
+          <div class="donut-wrap">
+            <canvas id="donut" width="150" height="150" style="width:150px;height:150px;flex:0 0 150px"></canvas>
+            <div style="flex:1;min-width:0">
+              <div class="kv-row"><span>当前档位</span><b id="kProfile">—</b></div>
+              <div class="kv-row"><span>总上下文</span><b id="kTotalCtx">—</b></div>
+              <div class="kv-row"><span>每槽上下文</span><b id="kPerSlot">—</b></div>
+              <div class="kv-row"><span>KV cache</span><b id="kKv">—</b></div>
+              <div class="kv-row"><span>engram 位置</span><b id="kEngram">—</b></div>
+              <div class="kv-row"><span>提示词缓存命中</span><b id="kCache">—</b></div>
+              <div class="kv-row"><span>处理中 / 排队</span><b id="kQueue">—</b></div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>最近请求 <span class="sub">来自网关回调日志</span>
+            <button class="btn link" id="btnAllReq" style="margin-left:auto">查看全部 →</button>
+            <button class="btn sm" id="btnReqRefresh">刷新</button>
+          </h3>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>时间</th><th>状态</th><th class="num">提示</th><th class="num">输出</th><th class="num">速度</th><th class="num">耗时</th></tr></thead>
+              <tbody id="reqBody"><tr><td colspan="6" class="empty">暂无记录</td></tr></tbody>
+            </table>
+          </div>
+          <div class="help-tip">点击任意一行查看请求详情（Token 明细、耗时、参数、内容预览等）。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== 请求记录 ===================== -->
+    <section class="tab" id="tab-requests">
+      <div class="card">
+        <h3>请求记录 <span class="sub">gateway 回调日志 requests.jsonl · 点击任意行查看详情</span></h3>
+        <div class="filter-row">
+          <select id="reqStatus" style="width:auto">
+            <option value="all">全部状态</option>
+            <option value="ok">仅成功</option>
+            <option value="error">仅失败</option>
+          </select>
+          <input id="reqSearch" type="text" placeholder="搜索模型 / 内容预览 / 错误信息 / 客户端…" autocomplete="off"/>
+          <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px">每页
+            <select id="reqPageSize" style="width:auto">
+              <option value="10">10</option>
+              <option value="15" selected>15</option>
+              <option value="30">30</option>
+              <option value="50">50</option>
+            </select> 条
+          </label>
+          <button class="btn sm" id="btnReqRefresh2">刷新</button>
+          <span class="sub" id="reqSummary" style="margin-left:auto;color:var(--muted);font-size:12px">—</span>
+        </div>
+        <div style="overflow-x:auto;margin-top:10px">
+          <table>
+            <thead><tr>
+              <th>时间</th><th>状态</th><th>模型</th><th class="num">提示</th><th class="num">输出</th><th class="num">合计</th>
+              <th class="num">缓存</th><th class="num">速度</th><th class="num">耗时</th><th>流式</th><th>类型</th><th>预览</th><th></th>
+            </tr></thead>
+            <tbody id="reqBodyFull"><tr><td colspan="13" class="empty">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="pager" id="reqPager"></div>
+      </div>
+    </section>
+
+    <!-- ===================== Token 统计 ===================== -->
+    <section class="tab" id="tab-tokens">
+      <div class="card">
+        <h3>Token 消耗统计 <span class="sub">按本地自然日统计 · 来源 requests.jsonl 全量记录</span>
+          <select id="tokDays" style="width:auto;margin-left:auto">
+            <option value="7">近 7 天</option>
+            <option value="14" selected>近 14 天</option>
+            <option value="30">近 30 天</option>
+          </select>
+          <button class="btn sm" id="btnTokRefresh">刷新</button>
+        </h3>
+        <div class="grid4">
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>今日总 Token</span><span>提示 + 输出</span></div>
+            <div class="val" id="tkTodayTotal">—</div>
+            <div class="sub" id="tkTodayDelta">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>今日请求</span><span>次</span></div>
+            <div class="val" id="tkTodayReqs">—</div>
+            <div class="sub" id="tkTodayReqsSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>今日平均每请求</span><span>tokens</span></div>
+            <div class="val" id="tkAvg">—</div>
+            <div class="sub" id="tkAvgSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>历史累计 Token</span><span>全部请求</span></div>
+            <div class="val" id="tkAllTotal">—</div>
+            <div class="sub" id="tkAllSub">—</div>
+          </div>
+        </div>
+        <div class="grid4 mt">
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>今日输入（提示）</span><span>prompt</span></div>
+            <div class="val" id="tkTodayIn">—</div>
+            <div class="sub" id="tkTodayInSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>今日输出（生成）</span><span>completion</span></div>
+            <div class="val" id="tkTodayOut">—</div>
+            <div class="sub" id="tkTodayOutSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>今日缓存命中</span><span>cached / prompt</span></div>
+            <div class="val" id="tkTodayCache">—</div>
+            <div class="sub" id="tkTodayCacheSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>参考云端费用</span><span>今日 / 累计</span></div>
+            <div class="val" id="tkCost">—</div>
+            <div class="sub" id="tkCostSub">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tok-charts">
+        <div class="card" style="margin:0">
+          <h3>每日 Token 趋势 <span class="sub" id="tkDailySub">近 14 天 · 提示 + 输出堆叠</span></h3>
+          <div class="chart-wrap">
+            <canvas id="tokDaily" height="230"></canvas>
+            <div class="chart-tip" id="tokDailyTip"></div>
+          </div>
+          <div class="legend" style="margin-top:6px">
+            <span><i style="background:var(--blue)"></i>提示 tokens</span>
+            <span><i style="background:var(--green)"></i>输出 tokens</span>
+          </div>
+        </div>
+        <div class="card" style="margin:0">
+          <h3>今日各小时分布 <span class="sub">按请求完成时间</span></h3>
+          <div class="chart-wrap">
+            <canvas id="tokHourly" height="230"></canvas>
+            <div class="chart-tip" id="tokHourlyTip"></div>
+          </div>
+          <div class="legend" style="margin-top:6px">
+            <span><i style="background:var(--blue)"></i>提示</span>
+            <span><i style="background:var(--green)"></i>输出</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tok-charts" style="grid-template-columns:minmax(0,1fr) minmax(0,1.55fr)">
+        <div class="card" style="margin:0">
+          <h3>今日 Token 组成</h3>
+          <div class="tok-donut">
+            <canvas id="tokDonut" width="170" height="170" style="width:170px;height:170px;flex:0 0 170px"></canvas>
+            <div class="tok-legend" id="tokLegend"></div>
+          </div>
+        </div>
+        <div class="card" style="margin:0">
+          <h3>模型分布 <span class="sub">历史累计</span></h3>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>模型</th><th class="num">请求</th><th class="num">失败</th><th class="num">提示</th><th class="num">输出</th><th class="num">合计</th><th class="num">缓存</th></tr></thead>
+              <tbody id="tkModels"><tr><td colspan="7" class="empty">暂无数据</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt">
+        <h3>今日消耗最大的请求 <span class="sub">点击行查看详情</span></h3>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>时间</th><th>状态</th><th class="num">提示</th><th class="num">输出</th><th class="num">合计</th><th class="num">耗时</th><th>内容预览</th></tr></thead>
+            <tbody id="tkTop"><tr><td colspan="7" class="empty">今日暂无请求</td></tr></tbody>
+          </table>
+        </div>
+        <div class="help-tip" id="tkNote">—</div>
+      </div>
+    </section>
+
+    <!-- ===================== 参数配置 ===================== -->
+    <section class="tab" id="tab-config">
+      <div class="card">
+        <h3>模型能力与对标 <span class="sub">Qwen4-35B-A3B（本地 48G 单卡） vs 主流旗舰（2026-12）</span></h3>
+        <div class="grid4" style="gap:10px">
+          <div class="metric" style="padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:10px"><div class="lab"><span>上下文窗口</span></div><div class="val" style="font-size:20px">1M<small>1,048,576</small></div><div class="sub">与 DeepSeek V4 Flash / GPT-6.3 同级</div></div>
+          <div class="metric" style="padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:10px"><div class="lab"><span>最大输出</span></div><div class="val" style="font-size:20px">256K<small>思考 / 128K 非思考</small></div><div class="sub">官方上限 256K CoT</div></div>
+          <div class="metric" style="padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:10px"><div class="lab"><span>思考强度</span></div><div class="val" style="font-size:20px">4 档<small>off / low / high / xhigh</small></div><div class="sub">默认 high · 对标 GPT 的分级</div></div>
+          <div class="metric" style="padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:10px"><div class="lab"><span>输入模态</span></div><div class="val" style="font-size:20px">文本 + 图像</div><div class="sub">视频原生支持 · 本地暂走抽帧</div></div>
+        </div>
+        <div style="overflow-x:auto;margin-top:12px">
+          <table>
+            <thead><tr><th>能力项</th><th>Qwen4-35B-A3B（本地）</th><th>DeepSeek-V4-Flash</th><th>GPT-6.3 Astra</th></tr></thead>
+            <tbody>
+              <tr><td>上下文窗口</td><td>1M（1,048,576）</td><td>1M</td><td>1.05M（最大输入 922K）</td></tr>
+              <tr><td>最大输出</td><td>256K（思考）/ 128K（非思考）</td><td>384K</td><td>128K</td></tr>
+              <tr><td>思考控制</td><td>off / low / high / xhigh（默认 high）· 另有 auto/on/off 模式开关</td><td>思考 / 非思考双模（默认思考）</td><td>low / medium / high / xhigh / max（另持续推理）</td></tr>
+              <tr><td>输入模态</td><td>文本、图像（视频走抽帧）</td><td>文本</td><td>文本、图像、音频（+ 视频理解工具）</td></tr>
+              <tr><td>工具调用</td><td>Function Calling ✓</td><td>✓</td><td>✓（Functions / Web / File / Computer use / MCP 等）</td></tr>
+              <tr><td>结构化输出</td><td>✓</td><td>✓ JSON Output</td><td>✓</td></tr>
+              <tr><td>缓存 / 其他</td><td>上下文缓存、前缀续写、可微调</td><td>前缀续写、FIM（仅非思考）</td><td>缓存、Code interpreter、持久推理</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="hint" style="margin-top:8px">下面的参数按上面旗舰模型的配置习惯命名与分档：上下文最高 <b>1M/槽</b>、并发槽位、KV 精度、思考模式 / 强度 / 预算、默认最大输出、engram 位置。总上下文与显存实时估算在下方汇总里。</div>
+      </div>
+
+      <div class="card mt">
+        <h3>推理参数 <span class="sub">写入 /data/qwen4/serve.conf，保存后自动重启模型服务</span></h3>
+        <div class="field" style="margin-bottom:12px">
+          <label>情景预设（只填参数预演显存，点「保存」才生效）</label>
+          <div class="preset-row" id="sceneRow">
+            <button class="preset" data-scene="one512">稳妥：1 槽 × 512K（≈35.5 GiB · 已验证）</button>
+            <button class="preset" data-scene="one1m">单会话 1M：1 槽 × 1M（MTP 开 · ≈43.7 GiB）</button>
+            <button class="preset" data-scene="two512">双并发 512K：2 槽 × 512K（总 1M · ≈45.8 GiB）</button>
+            <button class="preset" data-scene="four320">四并发 320K：4 槽 × 320K（需关 MTP · ≈46.0 GiB）</button>
+            <button class="preset" data-scene="four128">四并发 128K：4 槽 × 128K（MTP 开 · ≈41.7 GiB）</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>每槽上下文长度（per-slot context，最高 1M）</label>
+            <select id="cfgCtx">
+              <option value="65536">64K</option>
+              <option value="131072">128K</option>
+              <option value="262144">256K</option>
+              <option value="327680">320K</option>
+              <option value="393216">384K</option>
+              <option value="524288">512K</option>
+              <option value="786432">768K</option>
+              <option value="1048576">1M（1,048,576）</option>
+            </select>
+            <div class="preset-row">
+              <button class="preset" data-ctx="262144">256K</button>
+              <button class="preset" data-ctx="327680">320K</button>
+              <button class="preset" data-ctx="524288">512K</button>
+              <button class="preset" data-ctx="1048576">1M</button>
+            </div>
+            <div class="hint">与 DeepSeek V4 Flash / GPT-6.3 Astra 同级的 1M 档位；本地受 48G 显存约束，1M/槽建议单槽（1 槽×1M）或配 q4_0 KV。每槽 × 槽位 = 总上下文。</div>
+          </div>
+          <div class="field">
+            <label>并发槽位（--parallel）</label>
+            <select id="cfgPar">
+              <option value="1">1 路</option>
+              <option value="2">2 路</option>
+              <option value="3">3 路</option>
+              <option value="4">4 路</option>
+            </select>
+            <div class="hint">槽位 = 可同时处理的请求数。总上下文 = 每槽 × 槽位。</div>
+          </div>
+          <div class="field">
+            <label>KV cache 精度</label>
+            <select id="cfgKv">
+              <option value="q8_0">q8_0（推荐，几乎无损 · 约 11KB/token）</option>
+              <option value="q8_0+q4_0">K q8_0 + V q4_0（折中，省约 1/3）</option>
+              <option value="q4_0">q4_0（K/V 都 4bit，最省 · 约 6KB/token）</option>
+              <option value="f16">f16（原始精度 · 约 20KB/token）</option>
+            </select>
+            <div class="hint">量化 KV 对长上下文精度的影响远大于权重 4bit，且 K 比 V 更敏感：q8_0 基本无损；q4_0 才省约 2/3，长文档/细节召回可能变差。需要 4×512K 这类极大上下文时可再考虑 q4_0。</div>
+          </div>
+          <div class="field">
+            <label>engram（n-gram 表）位置</label>
+            <select id="cfgEng"><option value="cpu">CPU 内存（省 10.7GiB 显存，推荐）</option><option value="gpu">GPU 显存（最快但吃显存）</option></select>
+            <div class="hint">长上下文并发需要给 KV 留空间，一般选 CPU。</div>
+          </div>
+          <div class="field">
+            <label>MTP 投机解码（--spec-type draft-mtp）</label>
+            <select id="cfgMtp">
+              <option value="1">开启（默认 · 生成约 +25% · 多占约 8 GiB）</option>
+              <option value="0">关闭（省约 8 GiB 显存 · 生成约 -20%）</option>
+            </select>
+            <div class="hint">实测开启 MTP 会额外占：草稿模型 0.84 GiB + 草稿 KV ~2.5 KB/token + 每槽 1 GiB 计算缓冲。4 槽 × 320K 这类大配置**必须关闭 MTP** 才放得下。</div>
+          </div>
+          <div class="field">
+            <label>思考模式（对标 DeepSeek 思考 / 非思考双模）</label>
+            <select id="cfgRea">
+              <option value="auto">auto（按模板自动，默认）</option>
+              <option value="on">on（开启思考）</option>
+              <option value="off">off（关闭思考，直接给答案）</option>
+            </select>
+            <div class="hint">对应 llama-server <code>-rea</code>；推理强度在下面的「思考强度」里细分。</div>
+          </div>
+          <div class="field">
+            <label>思考强度（--reasoning-effort）</label>
+            <select id="cfgEff">
+              <option value="default">default（跟随模板默认 = high）</option>
+              <option value="low">low（省 token、快）</option>
+              <option value="high">high（官方默认）</option>
+              <option value="xhigh">xhigh（最深）</option>
+              <option value="off">off（等同不思考）</option>
+            </select>
+            <div class="hint">Qwen4 官方四档 off/low/high/xhigh（对标 GPT-6.3 的 low~max 分级；模板不接受 medium/max）。</div>
+          </div>
+          <div class="field">
+            <label>思考预算（--reasoning-budget）</label>
+            <select id="cfgBud">
+              <option value="-1">不限（-1，官方 CoT 上限 256K）</option>
+              <option value="0">0（立即结束思考）</option>
+              <option value="8192">8K</option>
+              <option value="32768">32K</option>
+              <option value="131072">128K</option>
+              <option value="262144">256K</option>
+            </select>
+            <div class="hint">限制单次思考链最大 token，防止简单问题想太久。</div>
+          </div>
+          <div class="field">
+            <label>默认最大输出（-n，请求未带 max_tokens 时）</label>
+            <select id="cfgMaxOut">
+              <option value="-1">不限（-1）</option>
+              <option value="32768">32K</option>
+              <option value="65536">64K</option>
+              <option value="131072">128K（非思考上限）</option>
+              <option value="262144">256K（思考上限）</option>
+            </select>
+            <div class="hint">对标：Qwen4 官方 128K/256K、GPT-6.3 128K、DeepSeek V4 Flash 384K。客户端自带 max_tokens 时以客户端为准。</div>
+          </div>
+        </div>
+        <div class="summary mt" id="cfgSummary">—</div>
+        <div class="btns mt">
+          <button class="btn primary" id="btnSaveCfg">保存并重启模型服务</button>
+          <button class="btn" id="btnReloadCfg">重新读取当前配置</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== 日志 ===================== -->
+    <section class="tab" id="tab-logs">
+      <div class="card">
+        <h3>运行日志
+          <select id="logSel" style="width:auto;margin-left:8px">
+            <option value="llama">llama-server 日志</option>
+            <option value="panel">控制台后端日志（操作记录）</option>
+            <option value="gateway">网关日志（journalctl）</option>
+          </select>
+          <label style="margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center"><input type="checkbox" id="logAuto" checked/> 自动刷新</label>
+          <button class="btn sm" id="btnLogRefresh" style="margin-left:8px">刷新</button>
+        </h3>
+        <div class="help-tip" id="logHint" style="margin:0 0 8px">—</div>
+        <pre class="log" id="logBox">加载中…</pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 请求详情弹窗 -->
+<div class="modal" id="detailModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <b id="dmTitle">请求详情</b>
+      <button class="btn sm" id="dmClose">关闭</button>
+    </div>
+    <div id="dmBody"></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmtInt = n => (n==null||isNaN(n)) ? "—" : Number(n).toLocaleString("zh-CN");
+const fmtGib = mib => (mib==null||isNaN(mib)) ? "—" : (mib/1024).toFixed(1);
+const toks = n => { n = Number(n||0); return n>=1e6 ? (n/1e6).toFixed(2)+"M" : n>=1e5 ? Math.round(n/1e3)+"K" : fmtInt(n); };
+const ctxStr = n => { n=Number(n||0); if(!n) return "—"; return n>=1048576 ? (n/1048576).toFixed(2)+"M ("+Math.round(n/1024)+"K)" : Math.round(n/1024)+"K"; };
+const hhmmss = ts => { const d=new Date(ts*1000); return d.toTimeString().slice(0,8); };
+const fmtDT = ts => { if(!ts) return "—"; const d=new Date(ts*1000); const p=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+const fmtDur = s => (s==null||isNaN(s)) ? "—" : (s>=60 ? Math.floor(s/60)+"m "+(s%60).toFixed(1)+"s" : s.toFixed(2)+"s");
+const pctStr = (x, digits=1) => (x==null||isNaN(x)) ? "—" : (x*100).toFixed(digits)+"%";
+
+function toast(msg, type){
+  const el = document.createElement("div");
+  el.className = "tmsg " + (type||"");
+  el.textContent = msg;
+  $("#toast").appendChild(el);
+  setTimeout(()=>el.remove(), 4200);
+}
+
+let state = { live:null, tab:"monitor" };
+const hist = { t:[], util:[], vram:[], tps:[] };
+
+// ---------- tabs ----------
+document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click", ()=>{
+  document.querySelectorAll(".nav-item").forEach(x=>x.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active");
+  const tab = b.dataset.tab;
+  state.tab = tab;
+  $("#tab-"+tab).classList.add("active");
+  $("#pageTitle").textContent = {monitor:"监控总览", requests:"请求记录", tokens:"Token 统计", config:"参数配置", logs:"运行日志"}[tab] || tab;
+  if(tab==="monitor") loadRequests();
+  if(tab==="requests") loadRequestsFull();
+  if(tab==="tokens") loadTokens();
+  if(tab==="config") loadConfig();
+  if(tab==="logs") loadLogs();
+}));
+
+// ---------- service controls ----------
+async function svc(name, action){
+  const label = {start:"启动", stop:"关闭", restart:"重启"}[action];
+  toast(`正在${label} ${name==="llama"?"模型服务":"网关"}…`);
+  try{
+    const r = await fetch("/api/service", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name, action})});
+    const j = await r.json();
+    if(!r.ok || !j.ok) throw new Error(j.detail || j.stderr || "操作失败");
+    toast(`${label}指令已执行`, "ok");
+    setTimeout(pollLive, 1200);
+  }catch(e){ toast("操作失败: " + e.message, "err"); }
+}
+$("#btnStart").onclick = ()=>svc("llama","start");
+$("#btnStop").onclick = ()=>svc("llama","stop");
+$("#btnRestart").onclick = ()=>svc("llama","restart");
+$("#btnGwRestart").onclick = ()=>svc("gateway","restart");
+
+// ---------- live poll ----------
+function setBar(id, pct, warnAt, errAt){
+  const el = $(id); if(!el) return;
+  const p = Math.max(0, Math.min(100, pct||0));
+  el.style.width = p + "%";
+  el.style.background = (errAt!=null && p>=errAt) ? "var(--red)" : (warnAt!=null && p>=warnAt) ? "var(--amber)" : "";
+}
+function renderLive(d){
+  state.live = d;
+  const L = d.llama, G = d.gateway, gpu = d.gpu, met = d.metrics, prof = d.profile;
+  // pills
+  $("#pillLlama").className = "dot " + (L.health==="ok" ? "ok" : L.active ? "warn" : "err");
+  $("#pillLlamaTxt").textContent = L.health==="ok" ? "运行中" : L.active ? "加载中" : "已停止";
+  $("#pillGw").className = "dot " + (G.active ? "ok" : "err");
+  $("#pillGwTxt").textContent = G.active ? "运行中" : "已停止";
+  $("#clock").textContent = new Date(d.ts*1000).toLocaleTimeString("zh-CN", {hour12:false});
+  $("#sbState").textContent = L.health==="ok" ? "运行中" : L.active ? "加载中" : "已停止";
+  // status bar
+  $("#stDot").className = "dot " + (L.health==="ok" ? "ok" : L.active ? "warn" : "err");
+  $("#stText").textContent = L.health==="ok" ? "模型服务运行中" : L.active ? "模型加载中…" : "模型服务已停止";
+  const pf = prof && prof.mode ? `${prof.mode==="long"?"长上下文档":"兜底小档"} · ${prof.slots} 槽 × ${ctxStr(prof.per_slot)} · 总 ${ctxStr(prof.total_ctx)} · KV ${d.config.KV_TYPE} · engram ${d.config.ENGRAM==="cpu"?"CPU":"GPU"}` : "尚无启动记录";
+  $("#stSub").textContent = pf;
+  // metrics
+  $("#mDecode").innerHTML = `${(met.decode_tps||0).toFixed(1)}<small>tok/s</small>`;
+  $("#mDecodeSub").textContent = "平均 " + (met.avg_decode_tps ? met.avg_decode_tps.toFixed(1) : "—") + " tok/s · 累计 " + toks(met.predicted_tokens_total) + " tokens";
+  $("#mPrefill").innerHTML = `${(met.prefill_tps||0).toFixed(0)}<small>tok/s</small>`;
+  $("#mPrefillSub").textContent = "平均 " + (met.avg_prefill_tps ? met.avg_prefill_tps.toFixed(0) : "—") + " tok/s · 累计 " + toks(met.prompt_tokens_total) + " tokens";
+  if(gpu && gpu.ok){
+    $("#mGpu").innerHTML = `${gpu.util==null?"—":Math.round(gpu.util)}<small>%</small>`;
+    $("#mGpuSub").textContent = gpu.name;
+    setBar("#barGpu", gpu.util);
+    $("#mMemTotal").textContent = fmtGib(gpu.mem_total_mib) + " GiB";
+    const mpg = gpu.mem_used_mib/gpu.mem_total_mib*100;
+    $("#mMem").innerHTML = `${fmtGib(gpu.mem_used_mib)}<small>/ ${fmtGib(gpu.mem_total_mib)} GiB</small>`;
+    $("#mMemSub").textContent = "可用 " + fmtGib(gpu.mem_total_mib-gpu.mem_used_mib) + " GiB";
+    setBar("#barMem", mpg, 85, 94);
+    $("#mTemp").innerHTML = `${gpu.temp==null?"—":Math.round(gpu.temp)}<small>°C</small>`;
+    $("#mTempSub").textContent = gpu.fan!=null ? `风扇 ${Math.round(gpu.fan)}% · SM ${gpu.clock_sm||"—"} MHz` : "N/A";
+    setBar("#barTemp", gpu.temp, 75, 85);
+    $("#mPower").innerHTML = `${gpu.power_w==null?"—":Math.round(gpu.power_w)}<small>W</small>`;
+    $("#mPowerSub").textContent = "上限 " + (gpu.power_limit_w||"—") + " W";
+    setBar("#barPower", gpu.power_w/gpu.power_limit_w*100, 85, 95);
+    $("#sbGpu").textContent = fmtGib(gpu.mem_total_mib) + " GiB";
+  }
+  const s = d.sys||{};
+  $("#mCpu").innerHTML = `${s.cpu==null?"—":s.cpu}<small>%</small>`; setBar("#barCpu", s.cpu, 80, 92);
+  if(s.mem){
+    $("#mSysMemTotal").textContent = s.mem.total_gib + " GiB";
+    $("#mSysMem").innerHTML = `${s.mem.used_gib}<small>/ ${s.mem.total_gib} GiB</small>`;
+    setBar("#barSysMem", s.mem.used_gib/s.mem.total_gib*100, 80, 92);
+  }
+  const T = d.totals||{};
+  $("#mReqs").textContent = fmtInt(T.requests);
+  $("#mReqsSub").textContent = T.errors ? `其中失败 ${T.errors} 次` : "经网关的调用";
+  $("#mTokens").textContent = toks((T.prompt_tokens||0)+(T.completion_tokens||0));
+  $("#mTokensSub").textContent = `提示 ${toks(T.prompt_tokens)} · 输出 ${toks(T.completion_tokens)}`;
+  // context panel
+  const pr = prof.mode==="long" ? d.config : d.config;
+  const slots = prof.slots || Number(d.config.PARALLEL), per = prof.per_slot || Number(d.config.CTX_PER_SLOT);
+  const totalCtx = prof.total_ctx || (slots*per);
+  $("#kProfile").textContent = prof.mode ? (prof.mode==="long" ? "长上下文档" : "兜底小档") : "—";
+  $("#kTotalCtx").textContent = ctxStr(totalCtx);
+  $("#kPerSlot").textContent = ctxStr(per);
+  $("#kKv").textContent = d.config.KV_TYPE + " · " + slots + " 槽";
+  $("#kEngram").textContent = d.config.ENGRAM === "cpu" ? "CPU 内存" : "GPU 显存";
+  $("#kQueue").textContent = `${fmtInt(met.requests_processing)} / ${fmtInt(met.requests_deferred)}`;
+  $("#kCache").textContent = met.cache_hit_ratio != null ? (met.cache_hit_ratio*100).toFixed(1) + "%（" + toks(met.cached_tokens_total) + " tokens）" : "—";
+  // donut: 槽位占用率 = 处理中请求数 / 槽位数
+  const busy = Number(met.requests_processing||0);
+  const ratio = slots ? Math.min(1, busy/slots) : 0;
+  drawDonut(ratio);
+  // history push
+  const now = d.ts;
+  hist.t.push(now);
+  hist.util.push(gpu&&gpu.ok ? (gpu.util||0) : 0);
+  hist.vram.push(gpu&&gpu.ok ? gpu.mem_used_mib/gpu.mem_total_mib*100 : 0);
+  hist.tps.push(met.decode_tps||0);
+  const keep = 150;
+  while(hist.t.length>keep){ hist.t.shift(); hist.util.shift(); hist.vram.shift(); hist.tps.shift(); }
+  drawChart();
+}
+
+async function pollLive(){
+  try{
+    const r = await fetch("/api/live"); if(!r.ok) throw 0;
+    renderLive(await r.json());
+  }catch(e){
+    $("#stDot").className="dot err"; $("#stText").textContent="无法连接控制台后端";
+  }
+}
+
+// ---------- chart ----------
+function drawChart(){
+  const cv = $("#chart"); const dpr = window.devicePixelRatio||1;
+  const W = cv.clientWidth, H = 220;
+  if(cv.width !== W*dpr){ cv.width = W*dpr; cv.height = H*dpr; }
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  const pl=42, pr=46, pt=12, pb=24;
+  const iw = W-pl-pr, ih = H-pt-pb;
+  // grid
+  ctx.strokeStyle="#1a2532"; ctx.lineWidth=1; ctx.font="11px sans-serif"; ctx.fillStyle="#5d6b7a";
+  for(let i=0;i<=4;i++){ const y=pt+ih*i/4; ctx.beginPath(); ctx.moveTo(pl,y); ctx.lineTo(W-pr,y); ctx.stroke(); ctx.textAlign="right"; ctx.fillText((100-i*25)+"%", pl-6, y+3); }
+  const n = hist.t.length; if(n<2) return;
+  // y right for tps
+  const maxTps = Math.max(10, ...hist.tps)*1.15;
+  for(let i=0;i<=2;i++){ const v = maxTps*(2-i)/2; ctx.textAlign="left"; ctx.fillStyle="#7b6aa8"; ctx.fillText(v.toFixed(0), W-pr+6, pt+ih*i/2+3); }
+  const x = i => pl + iw*i/(n-1);
+  const line = (arr, max, color, fill)=>{
+    ctx.beginPath();
+    for(let i=0;i<n;i++){ const y = pt+ih*(1-Math.min(1,arr[i]/max)); i?ctx.lineTo(x(i),y):ctx.moveTo(x(i),y); }
+    ctx.strokeStyle=color; ctx.lineWidth=1.8; ctx.lineJoin="round"; ctx.stroke();
+    if(fill){
+      ctx.lineTo(x(n-1), pt+ih); ctx.lineTo(x(0), pt+ih); ctx.closePath();
+      const g = ctx.createLinearGradient(0,pt,0,pt+ih); g.addColorStop(0, fill); g.addColorStop(1,"rgba(0,0,0,0)");
+      ctx.fillStyle=g; ctx.fill();
+    }
+  };
+  line(hist.tps, maxTps, "#bc8cff", null);
+  line(hist.util, 100, "#3fb950", "rgba(63,185,80,.10)");
+  line(hist.vram, 100, "#58a6ff", "rgba(88,166,255,.12)");
+  // x labels
+  ctx.fillStyle="#5d6b7a"; ctx.textAlign="left"; ctx.fillText(hhmmss(hist.t[0]), pl, H-7);
+  ctx.textAlign="right"; ctx.fillText(hhmmss(hist.t[n-1]), W-pr, H-7);
+  ctx.textAlign="center"; ctx.fillText("tokens/s →", W-pr+22, pt-2>0?pt-2:10);
+}
+
+function drawDonut(ratio){
+  const cv = $("#donut"); const ctx = cv.getContext("2d"); const dpr=window.devicePixelRatio||1;
+  const S=150; if(cv.width!==S*dpr){cv.width=S*dpr; cv.height=S*dpr;} ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,S,S);
+  const cx=S/2, cy=S/2, r=56, lw=14;
+  ctx.lineWidth=lw; ctx.strokeStyle="#1b2734"; ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+  const p = Math.max(0, Math.min(1, ratio||0));
+  if(p>0){ ctx.strokeStyle = p>0.9 ? "#f85149" : p>0.7 ? "#d29922" : "#3fb950"; ctx.lineCap="round";
+    ctx.beginPath(); ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*p); ctx.stroke(); }
+  ctx.fillStyle="#e6edf3"; ctx.textAlign="center"; ctx.font="600 24px sans-serif"; ctx.fillText(Math.round(p*100)+"%", cx, cy+4);
+  ctx.fillStyle="#8b98a5"; ctx.font="11px sans-serif"; ctx.fillText("槽位占用", cx, cy+22);
+}
+
+// ---------- requests ----------
+const REQ = { page: 1, pageSize: 15, status: "all", q: "", pages: 1, total: 0 };
+const RQ = { recent: [], full: [], top: [] };
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function reqSpeed(r){ const d=Number(r.duration_s), c=Number(r.completion_tokens||0); return (d>0 && c>0) ? (c/d).toFixed(1) : "—"; }
+function statusTag(r){ return `<span class="tag ${r.status==="ok"?"ok":"err"}">${r.status==="ok"?"完成":"失败"}</span>`; }
+function previewText(r, n=40){ const s = r.prompt_preview || r.response_preview || r.error || ""; return s ? String(s).replace(/\s+/g," ").slice(0,n) : "—"; }
+
+async function loadRequests(){
+  try{
+    const r = await fetch("/api/requests?page=1&page_size=8"); const j = await r.json();
+    const tb = $("#reqBody"); RQ.recent = j.rows || [];
+    if(!RQ.recent.length){ tb.innerHTML = '<tr><td colspan="6" class="empty">暂无记录（通过网关发起一次对话后会出现）</td></tr>'; return; }
+    tb.innerHTML = RQ.recent.map((r,i)=>{
+      const dur = Number(r.duration_s);
+      return `<tr class="clickable" data-i="${i}">
+        <td>${hhmmss(r.ts)}</td>
+        <td>${statusTag(r)}</td>
+        <td class="num">${fmtInt(r.prompt_tokens)}</td>
+        <td class="num">${fmtInt(r.completion_tokens)}</td>
+        <td class="num">${reqSpeed(r)} tok/s</td>
+        <td class="num">${dur?dur.toFixed(2)+"s":"—"}</td>
+      </tr>`;
+    }).join("");
+  }catch(e){}
+}
+$("#btnReqRefresh").onclick = loadRequests;
+$("#btnAllReq").onclick = ()=>setTab("requests");
+$("#reqBody").addEventListener("click", e=>{ const tr=e.target.closest("tr[data-i]"); if(tr) openDetail(RQ.recent[+tr.dataset.i]); });
+
+function pagerHTML(p, pages){
+  if(pages<=1) return `<span class="sub" style="color:var(--dim);font-size:12px">共 1 页</span>`;
+  const items = [];
+  const btn = (n, label) => items.push(`<button class="btn sm ${n===p?'primary':''}" data-pg="${n}" ${n===p||n<1||n>pages?'disabled':''}>${label}</button>`);
+  btn(p-1, "上一页");
+  let start=Math.max(1,p-2), end=Math.min(pages,p+2);
+  if(start>1){ btn(1,1); if(start>2) items.push('<span class="dim">…</span>'); }
+  for(let i=start;i<=end;i++) btn(i, i);
+  if(end<pages){ if(end<pages-1) items.push('<span class="dim">…</span>'); btn(pages, pages); }
+  btn(p+1, "下一页");
+  items.push(`<span class="spacer"></span><span class="dim">第 ${p} / ${pages} 页</span>`);
+  return items.join("");
+}
+
+async function loadRequestsFull(){
+  try{
+    const ps = new URLSearchParams({page:String(REQ.page), page_size:String(REQ.pageSize), status:REQ.status, q:REQ.q});
+    const r = await fetch("/api/requests?"+ps.toString()); const j = await r.json();
+    RQ.full = j.rows || [];
+    REQ.page = j.page; REQ.pages = j.pages; REQ.total = j.total;
+    const tb = $("#reqBodyFull");
+    if(!RQ.full.length){
+      tb.innerHTML = `<tr><td colspan="13" class="empty">${REQ.total===0 && (REQ.q||REQ.status!=="all") ? "没有符合条件的请求记录" : "暂无记录（通过网关发起一次对话后会出现）"}</td></tr>`;
+    }else{
+      tb.innerHTML = RQ.full.map((r,i)=>{
+        const dur = Number(r.duration_s);
+        return `<tr class="clickable" data-i="${i}">
+          <td>${fmtDT(r.ts)}</td>
+          <td>${statusTag(r)}</td>
+          <td style="color:var(--muted)">${esc((r.model||"qwen4-35b-a3b").replace("openai/",""))}</td>
+          <td class="num">${fmtInt(r.prompt_tokens)}</td>
+          <td class="num">${fmtInt(r.completion_tokens)}</td>
+          <td class="num">${fmtInt(r.total_tokens != null ? r.total_tokens : (Number(r.prompt_tokens||0)+Number(r.completion_tokens||0)))}</td>
+          <td class="num">${r.cached_tokens!=null ? fmtInt(r.cached_tokens) : "—"}</td>
+          <td class="num">${reqSpeed(r)} tok/s</td>
+          <td class="num">${dur?dur.toFixed(2)+"s":"—"}</td>
+          <td>${r.stream ? "是" : "否"}</td>
+          <td style="color:var(--dim)">${esc(r.call_type||"—")}</td>
+          <td style="color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis">${esc(previewText(r))}</td>
+          <td><button class="btn link" data-detail="${i}">详情</button></td>
+        </tr>`;
+      }).join("");
+    }
+    let sum = `全部 ${fmtInt(j.all_total)} 条（成功 ${fmtInt(j.ok_total)} · 失败 ${fmtInt(j.error_total)}）`;
+    if(REQ.status!=="all" || REQ.q) sum += ` · 筛选出 ${fmtInt(j.total)} 条`;
+    $("#reqSummary").textContent = sum;
+    $("#reqPager").innerHTML = pagerHTML(REQ.page, REQ.pages);
+  }catch(e){ toast("读取请求记录失败", "err"); }
+}
+$("#reqBodyFull").addEventListener("click", e=>{ const tr=e.target.closest("tr[data-i]"); if(tr) openDetail(RQ.full[+tr.dataset.i]); });
+$("#reqPager").addEventListener("click", e=>{ const b=e.target.closest("button[data-pg]"); if(!b||b.disabled) return; REQ.page=Number(b.dataset.pg); loadRequestsFull(); });
+$("#reqStatus").onchange = ()=>{ REQ.status=$("#reqStatus").value; REQ.page=1; loadRequestsFull(); };
+$("#reqPageSize").onchange = ()=>{ REQ.pageSize=Number($("#reqPageSize").value); REQ.page=1; loadRequestsFull(); };
+let reqSearchTimer = null;
+$("#reqSearch").addEventListener("input", ()=>{ clearTimeout(reqSearchTimer); reqSearchTimer=setTimeout(()=>{ REQ.q=$("#reqSearch").value.trim(); REQ.page=1; loadRequestsFull(); }, 350); });
+$("#btnReqRefresh2").onclick = loadRequestsFull;
+
+// ---------- detail modal ----------
+function openDetail(r){
+  if(!r) return;
+  const dur = Number(r.duration_s||0);
+  const rows = [
+    ["时间", fmtDT(r.ts)],
+    ["状态", r.status==="ok" ? "完成（ok）" : "失败（error）"],
+    ["模型", r.model || "—"],
+    ["模型组 / 别名", r.model_group || "—"],
+    ["调用类型", r.call_type || "—"],
+    ["请求 ID", r.id || "—"],
+    ["提示 tokens", fmtInt(r.prompt_tokens)],
+    ["输出 tokens", fmtInt(r.completion_tokens)],
+    ["合计 tokens", fmtInt(r.total_tokens != null ? r.total_tokens : (Number(r.prompt_tokens||0)+Number(r.completion_tokens||0)))],
+    ["缓存命中 tokens", r.cached_tokens != null ? fmtInt(r.cached_tokens) : "—（旧记录未采集）"],
+    ["思考 tokens", r.reasoning_tokens != null ? fmtInt(r.reasoning_tokens) : "—"],
+    ["耗时", dur ? fmtDur(dur) : "—"],
+    ["首字延迟 TTFT", r.ttft_s != null ? fmtDur(r.ttft_s) : "—"],
+    ["平均生成速度", reqSpeed(r)==="—" ? "—" : reqSpeed(r)+" tok/s"],
+    ["流式", r.stream ? "是" : "否"],
+    ["结束原因", r.finish_reason || "—"],
+    ["max_tokens", r.max_tokens != null ? fmtInt(r.max_tokens) : "—"],
+    ["temperature", r.temperature != null ? r.temperature : "—"],
+    ["reasoning_effort", r.reasoning_effort || "—"],
+    ["消息条数", r.messages != null ? r.messages : "—"],
+    ["客户端", r.client || "—"],
+    ["错误", r.error ? "有（见下）" : "无"],
+  ];
+  let body = `<div class="detail-grid">` + rows.map(([k,v])=>`<div class="detail-item"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("") + `</div>`;
+  if(r.error) body += `<div class="detail-sec">错误信息</div><div class="preview-box" style="color:#ffb4ae">${esc(r.error)}</div>`;
+  if(r.prompt_preview) body += `<div class="detail-sec">输入预览（最后一条消息，截断）</div><div class="preview-box">${esc(r.prompt_preview)}</div>`;
+  if(r.reasoning_preview) body += `<div class="detail-sec">思考内容预览（截断）</div><div class="preview-box" style="color:#9fb0c2">${esc(r.reasoning_preview)}</div>`;
+  if(r.response_preview) body += `<div class="detail-sec">输出预览（截断）</div><div class="preview-box">${esc(r.response_preview)}</div>`;
+  body += `<details><summary>原始记录 JSON</summary><pre class="jsonbox">${esc(JSON.stringify(r, null, 2))}</pre></details>`;
+  $("#dmTitle").textContent = `请求详情 · ${fmtDT(r.ts)}`;
+  $("#dmBody").innerHTML = body;
+  $("#detailModal").classList.add("open");
+}
+function closeDetail(){ $("#detailModal").classList.remove("open"); }
+$("#dmClose").onclick = closeDetail;
+$("#detailModal").addEventListener("click", e=>{ if(e.target.id==="detailModal") closeDetail(); });
+document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeDetail(); });
+
+// ---------- tokens ----------
+function drawStackedBars(cvId, tipId, items, labelFn, opts={}){
+  const cv = $(cvId); if(!cv) return;
+  const dpr = window.devicePixelRatio||1;
+  const W = Math.max(200, cv.clientWidth || 600), H = 230;
+  if(cv.width !== Math.round(W*dpr)){ cv.width = W*dpr; cv.height = H*dpr; }
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  const pl=46, pr=12, pt=14, pb=26, iw=W-pl-pr, ih=H-pt-pb;
+  const tops = items.map(d=>(Number(d.prompt||0)+Number(d.completion||0)));
+  const max = Math.max(1, ...tops);
+  const niceMax = (()=>{ const p=Math.pow(10, Math.floor(Math.log10(max))); const m=max/p; return (m<=1?1:m<=2?2:m<=5?5:10)*p; })();
+  ctx.font="11px sans-serif"; ctx.strokeStyle="#1a2532"; ctx.lineWidth=1; ctx.fillStyle="#5d6b7a";
+  for(let i=0;i<=4;i++){
+    const y=pt+ih*i/4; ctx.beginPath(); ctx.moveTo(pl,y); ctx.lineTo(W-pr,y); ctx.stroke();
+    ctx.textAlign="right"; ctx.fillText(toks(Math.round(niceMax*(4-i)/4)), pl-7, y+3);
+  }
+  const n = items.length; if(!n) return;
+  const step = iw/n, bw = Math.max(2, Math.min(46, step*0.62));
+  const geo = [];
+  items.forEach((d,i)=>{
+    const x = pl + step*i + (step-bw)/2;
+    const hp = ih*d.prompt/niceMax, hc = ih*d.completion/niceMax;
+    let y = pt+ih;
+    if(hp>0){ ctx.fillStyle="#58a6ff"; ctx.fillRect(x, y-hp, bw, hp); y -= hp; }
+    if(hc>0){ ctx.fillStyle="#3fb950"; ctx.fillRect(x, y-hc, bw, hc); }
+    geo.push({x, w:bw, cx:pl+step*i+step/2, d});
+  });
+  ctx.fillStyle="#5d6b7a";
+  const every = Math.max(1, Math.ceil(n/8));
+  ctx.textAlign="center";
+  geo.forEach((g,i)=>{ if(i%every===0 || i===n-1) ctx.fillText(labelFn(items[i], i), g.cx, H-8); });
+  // hover
+  const tip = $(tipId); if(!tip) return;
+  cv.onmousemove = e=>{
+    const rect = cv.getBoundingClientRect(); const mx = e.clientX - rect.left;
+    const hit = geo.find(g=>mx>=g.x-g.w*0.25 && mx<=g.x+g.w*1.25);
+    if(!hit){ tip.style.display="none"; return; }
+    const d = hit.d;
+    tip.innerHTML = `<b>${esc(opts.tipTitle ? opts.tipTitle(d) : labelFn(d,0))}</b><br>提示 ${fmtInt(d.prompt)} · 输出 ${fmtInt(d.completion)}<br>合计 ${fmtInt(Number(d.prompt||0)+Number(d.completion||0))} tokens · 请求 ${fmtInt(d.requests)} 次`;
+    tip.style.display="block";
+    tip.style.left = Math.min(rect.width-190, Math.max(0, hit.cx+10)) + "px";
+    tip.style.top = "8px";
+  };
+  cv.onmouseleave = ()=>{ tip.style.display="none"; };
+}
+
+function drawTokDonut(segs, centerText, centerSub){
+  const cv = $("#tokDonut"); if(!cv) return;
+  const ctx = cv.getContext("2d"); const S=170; const dpr=window.devicePixelRatio||1;
+  if(cv.width!==S*dpr){ cv.width=S*dpr; cv.height=S*dpr; }
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,S,S);
+  const cx=S/2, cy=S/2, r=58, lw=16;
+  const total = segs.reduce((a,s)=>a+s.value,0);
+  ctx.lineWidth=lw; ctx.strokeStyle="#1b2734"; ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+  if(total>0){
+    let a0 = -Math.PI/2;
+    segs.forEach(s=>{
+      if(s.value<=0) return;
+      const a1 = a0 + Math.PI*2*(s.value/total);
+      ctx.strokeStyle = s.color; ctx.lineCap="butt"; ctx.beginPath(); ctx.arc(cx,cy,r,a0,a1); ctx.stroke();
+      a0 = a1;
+    });
+  }
+  ctx.fillStyle="#e6edf3"; ctx.textAlign="center"; ctx.font="600 19px sans-serif"; ctx.fillText(centerText, cx, cy+4);
+  ctx.fillStyle="#8b98a5"; ctx.font="11px sans-serif"; ctx.fillText(centerSub, cx, cy+21);
+}
+
+async function loadTokens(){
+  try{
+    const days = Number($("#tokDays").value) || 14;
+    const r = await fetch("/api/tokens?days="+days); const j = await r.json();
+    state.tok = j;
+    const T = j.today_stats, Y = j.yesterday_stats, ALL = j.all;
+    $("#tkTodayTotal").textContent = toks(T.total);
+    let deltaTxt = "昨日暂无数据";
+    if(Y.total > 0){
+      const pct = (T.total - Y.total) / Y.total * 100;
+      const cls = pct >= 0 ? "delta-up" : "delta-down";
+      deltaTxt = `<span class="${cls}">较昨日 ${pct>=0?"+":""}${pct.toFixed(1)}%</span> · 昨日 ${toks(Y.total)}`;
+    } else if(T.total > 0){ deltaTxt = `昨日 0 · 今日新增 ${toks(T.total)}`; }
+    $("#tkTodayDelta").innerHTML = deltaTxt;
+    $("#tkTodayReqs").textContent = fmtInt(T.requests);
+    $("#tkTodayReqsSub").textContent = `成功 ${fmtInt(T.ok)} · 失败 ${fmtInt(T.errors)}` + (Y.requests ? ` · 昨日 ${fmtInt(Y.requests)}` : "");
+    $("#tkAvg").textContent = fmtInt(Math.round(T.avg_total));
+    $("#tkAvgSub").textContent = T.avg_duration_s ? `平均耗时 ${fmtDur(T.avg_duration_s)}` : "无请求";
+    $("#tkAllTotal").textContent = toks(ALL.total);
+    $("#tkAllSub").textContent = `累计 ${fmtInt(ALL.requests)} 次请求 · 失败 ${fmtInt(ALL.errors)}`;
+    $("#tkTodayIn").textContent = toks(T.prompt);
+    $("#tkTodayInSub").textContent = `占今日 ${pctStr(T.total ? T.prompt/T.total : 0)} · 近7天 ${toks(j.last7.prompt)}`;
+    $("#tkTodayOut").textContent = toks(T.completion);
+    $("#tkTodayOutSub").textContent = `占今日 ${pctStr(T.total ? T.completion/T.total : 0)} · 近7天 ${toks(j.last7.completion)}`;
+    const hasCache = T.cached > 0 || (j.all.cached > 0);
+    $("#tkTodayCache").textContent = hasCache ? pctStr(T.cache_ratio) : "—";
+    $("#tkTodayCacheSub").textContent = hasCache ? `命中 ${toks(T.cached)} / 提示 ${toks(T.prompt)}` : "旧记录未采集缓存命中；新请求开始记录";
+    $("#tkCost").textContent = "¥" + Number(T.cost_ref_cny||0).toFixed(2);
+    $("#tkCostSub").textContent = `累计约 ¥${Number(ALL.cost_ref_cny||0).toFixed(2)} · 本地推理实际电费远低于此`;
+    // daily chart
+    $("#tkDailySub").textContent = `近 ${days} 天 · 提示 + 输出堆叠（悬停看明细）`;
+    drawStackedBars("#tokDaily", "#tokDailyTip", j.daily || [], d=>String(d.date||"").slice(5),
+      {tipTitle:d=>d.date});
+    drawStackedBars("#tokHourly", "#tokHourlyTip", j.hourly || [], d=>String(d.hour).padStart(2,"0")+":00",
+      {tipTitle:d=>`${String(d.hour).padStart(2,"0")}:00 - ${String(d.hour).padStart(2,"0")}:59`});
+    // donut
+    const cached = Math.min(T.cached||0, T.prompt||0);
+    const segs = [
+      {name:"提示（未命中缓存）", value: Math.max(0, T.prompt - cached), color:"#58a6ff"},
+      {name:"提示（缓存命中）", value: cached, color:"#39c5cf"},
+      {name:"输出（生成）", value: T.completion||0, color:"#3fb950"},
+    ];
+    drawTokDonut(segs, toks(T.total), "今日 tokens");
+    $("#tokLegend").innerHTML = segs.map(s=>`<div class="lg"><i style="background:${s.color}"></i>${s.name}<b>${toks(s.value)} · ${pctStr(T.total ? s.value/T.total : 0)}</b></div>`).join("")
+      + `<div class="lg" style="border-top:1px solid var(--line);margin-top:4px;padding-top:7px">今日提示 / 输出<b>${toks(T.prompt)} / ${toks(T.completion)}</b></div>`;
+    // models
+    const mb = $("#tkModels");
+    if(!j.models || !j.models.length){ mb.innerHTML = '<tr><td colspan="7" class="empty">暂无数据</td></tr>'; }
+    else{
+      mb.innerHTML = j.models.map(m=>`<tr>
+        <td style="color:var(--muted)">${esc((m.model||"—").replace("openai/",""))}</td>
+        <td class="num">${fmtInt(m.requests)}</td><td class="num">${fmtInt(m.errors)}</td>
+        <td class="num">${fmtInt(m.prompt)}</td><td class="num">${fmtInt(m.completion)}</td>
+        <td class="num">${fmtInt(m.total)}</td><td class="num">${m.cached ? fmtInt(m.cached) : "—"}</td>
+      </tr>`).join("");
+    }
+    // top today
+    RQ.top = j.top_today || [];
+    const tb = $("#tkTop");
+    if(!RQ.top.length){ tb.innerHTML = '<tr><td colspan="7" class="empty">今日暂无请求</td></tr>'; }
+    else{
+      tb.innerHTML = RQ.top.map((r,i)=>{
+        const dur = Number(r.duration_s);
+        return `<tr class="clickable" data-i="${i}">
+          <td>${hhmmss(r.ts)}</td><td>${statusTag(r)}</td>
+          <td class="num">${fmtInt(r.prompt_tokens)}</td><td class="num">${fmtInt(r.completion_tokens)}</td>
+          <td class="num">${fmtInt(r.total_tokens != null ? r.total_tokens : (Number(r.prompt_tokens||0)+Number(r.completion_tokens||0)))}</td>
+          <td class="num">${dur?dur.toFixed(2)+"s":"—"}</td>
+          <td style="color:var(--muted);max-width:320px;overflow:hidden;text-overflow:ellipsis">${esc(previewText(r, 48))}</td>
+        </tr>`;
+      }).join("");
+    }
+    $("#tkNote").textContent = j.cost_note + " · 统计范围：requests.jsonl 全量（最多最近 20 万条）";
+  }catch(e){ toast("读取 Token 统计失败", "err"); }
+}
+$("#tkTop").addEventListener("click", e=>{ const tr=e.target.closest("tr[data-i]"); if(tr) openDetail(RQ.top[+tr.dataset.i]); });
+$("#btnTokRefresh").onclick = loadTokens;
+$("#tokDays").onchange = loadTokens;
+
+// ---------- config ----------
+function setSel(id, val){
+  const s = $(id); const v = String(val);
+  if([...s.options].some(o=>o.value===v)) s.value = v;
+}
+function cfgPayload(){
+  return {
+    CTX_PER_SLOT: Number($("#cfgCtx").value), PARALLEL: Number($("#cfgPar").value),
+    KV_TYPE: $("#cfgKv").value, ENGRAM: $("#cfgEng").value, MTP: $("#cfgMtp").value,
+    REASONING: $("#cfgRea").value, REASONING_EFFORT: $("#cfgEff").value,
+    REASONING_BUDGET: Number($("#cfgBud").value), MAX_OUTPUT: Number($("#cfgMaxOut").value)
+  };
+}
+async function loadConfig(){
+  try{
+    const r = await fetch("/api/config"); const j = await r.json();
+    const c = j.config;
+    const ctxSel = $("#cfgCtx");
+    if(![...ctxSel.options].some(o=>o.value===String(c.CTX_PER_SLOT))){
+      const o = document.createElement("option"); o.value = String(c.CTX_PER_SLOT);
+      o.textContent = (c.CTX_PER_SLOT/1024) + "K（自定义）"; ctxSel.appendChild(o);
+    }
+    ctxSel.value = String(c.CTX_PER_SLOT);
+    setSel("#cfgPar", Math.min(4, Number(c.PARALLEL)));
+    setSel("#cfgKv", c.KV_TYPE); setSel("#cfgEng", c.ENGRAM); setSel("#cfgMtp", c.MTP || "1");
+    setSel("#cfgRea", c.REASONING); setSel("#cfgEff", c.REASONING_EFFORT);
+    setSel("#cfgBud", c.REASONING_BUDGET); setSel("#cfgMaxOut", c.MAX_OUTPUT);
+    renderCfgSummary({config: c, estimate: j.estimate, profile: j.profile});
+  }catch(e){ toast("读取配置失败", "err"); }
+}
+function renderCfgSummary(j){
+  const c = j.config, e = j.estimate;
+  const total = Number(c.CTX_PER_SLOT) * Number(c.PARALLEL);
+  const fits = e.total_gib <= 46.5;
+  let judge = `<span style="color:var(--green)">在安全范围内（≤46.5 GiB 实测口径）</span>`;
+  if(!fits) judge = `<span class="errline">超出安全线 46.5 GiB，保存会被拒绝（按实测口径已计入索引器 KV / MTP 草稿 / 计算缓冲；可减槽位或上下文、关闭 MTP、换 q4_0 KV）</span>`;
+  else if(e.total_gib > 45) judge = `<span class="warnline">接近 48G 上限，启动可能吃紧（建议 ≤45 GiB）</span>`;
+  const reaMap = {auto:"auto（模板自动）", on:"on（开启思考）", off:"off（关闭思考）"};
+  const effMap = {default:"default（=high）", low:"low", high:"high", xhigh:"xhigh", off:"off"};
+  const bud = Number(c.REASONING_BUDGET), nmax = Number(c.MAX_OUTPUT);
+  const budTxt = bud < 0 ? "不限" : (bud === 0 ? "0（立即结束）" : (bud/1024) + "K");
+  const outTxt = nmax < 0 ? "不限" : (nmax/1024) + "K";
+  const liveProf = state.live && state.live.profile;
+  const prof = j.profile || liveProf || {};
+  $("#cfgSummary").innerHTML = `
+    总上下文：<b>${ctxStr(total)}</b>（${c.PARALLEL} 槽 × 每槽 ${ctxStr(Number(c.CTX_PER_SLOT))}）· MTP <b>${String(c.MTP) === "0" ? "关" : "开"}</b> · KV <b>${c.KV_TYPE}</b><br/>
+    显存预估（实测标定）：权重 <b>${e.weights_gib} GiB</b> + 主 KV/索引器 <b>${e.kv_gib} GiB</b> + MTP 草稿 <b>${e.draft_gib} GiB</b> + 计算缓冲/状态 <b>${e.compute_gib} GiB</b> + 杂项 <b>${e.misc_gib} GiB</b> = <b>${e.total_gib} GiB</b><br/>
+    思考：模式 <b>${reaMap[c.REASONING]||c.REASONING}</b> · 强度 <b>${effMap[c.REASONING_EFFORT]||c.REASONING_EFFORT}</b> · 预算 <b>${budTxt}</b> · 默认最大输出 <b>${outTxt}</b><br/>
+    判定：${judge}<br/>
+    <span style="color:var(--dim)">当前实际生效：${prof && prof.mode ? (prof.mode==="long"?"长上下文档":"兜底小档") + "，" + prof.slots + " 槽 × " + ctxStr(prof.per_slot) : "尚未启动"} · 空闲显存低于 MIN_FREE_FOR_LONG 时启动自动用兜底小档；任一档启动 30 秒内显存不足会自动回退兜底小档</span>`;
+}
+let cfgPrevTimer = null;
+function schedulePreview(){
+  clearTimeout(cfgPrevTimer);
+  cfgPrevTimer = setTimeout(async ()=>{
+    try{
+      const r = await fetch("/api/config/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(cfgPayload())});
+      const j = await r.json();
+      if(!r.ok){ $("#cfgSummary").innerHTML = `<span class="errline">${j.detail || "参数不合法"}</span>`; return; }
+      renderCfgSummary(j);
+    }catch(e){}
+  }, 120);
+}
+document.querySelectorAll(".preset[data-ctx]").forEach(b=>b.addEventListener("click", ()=>{
+  $("#cfgCtx").value = b.dataset.ctx; schedulePreview();
+}));
+const SCENES = {
+  one512:  {CTX_PER_SLOT:524288,  PARALLEL:1, KV_TYPE:"q8_0", MTP:"1"},
+  one1m:   {CTX_PER_SLOT:1048576, PARALLEL:1, KV_TYPE:"q8_0", MTP:"1"},
+  two512:  {CTX_PER_SLOT:524288,  PARALLEL:2, KV_TYPE:"q8_0", MTP:"1"},
+  four320: {CTX_PER_SLOT:327680,  PARALLEL:4, KV_TYPE:"q8_0", MTP:"0"},
+  four128: {CTX_PER_SLOT:131072,  PARALLEL:4, KV_TYPE:"q8_0", MTP:"1"}
+};
+document.querySelectorAll(".preset[data-scene]").forEach(b=>b.addEventListener("click", ()=>{
+  const sc = SCENES[b.dataset.scene]; if(!sc) return;
+  $("#cfgCtx").value = String(sc.CTX_PER_SLOT);
+  $("#cfgPar").value = String(sc.PARALLEL);
+  $("#cfgKv").value = sc.KV_TYPE;
+  $("#cfgEng").value = "cpu";
+  if(sc.MTP) $("#cfgMtp").value = sc.MTP;
+  schedulePreview();
+}));
+["#cfgCtx","#cfgPar","#cfgKv","#cfgEng","#cfgMtp","#cfgRea","#cfgEff","#cfgBud","#cfgMaxOut"].forEach(id=>{
+  $(id).addEventListener("change", schedulePreview);
+});
+$("#btnReloadCfg").onclick = loadConfig;
+$("#btnSaveCfg").onclick = async ()=>{
+  toast("正在保存并重启模型服务…");
+  try{
+    const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...cfgPayload(), apply:true})});
+    const j = await r.json();
+    if(!r.ok) throw new Error(j.detail || "保存失败");
+    toast(`已保存：${j.config.PARALLEL} 槽 × ${ctxStr(Number(j.config.CTX_PER_SLOT))} · 思考 ${j.config.REASONING_EFFORT} · 估算 ${j.estimate.total_gib} GiB，服务重启中`, "ok");
+    setTab("monitor");
+    setTimeout(pollLive, 1500);
+  }catch(e){ toast(e.message, "err"); }
+};
+function setTab(tab){ document.querySelector(`.nav-item[data-tab="${tab}"]`).click(); }
+
+// ---------- logs ----------
+const LOG_HINT = {
+  llama: "llama-server 运行日志：模型加载、上下文档位、CUDA / 显存报错、每次启动与回退记录。",
+  panel: "控制台后端日志（panel.log）：面板启动、启停模型/网关、保存配置、重启结果，以及被拒绝的配置校验——这里记录的是“操作流水”。",
+  gateway: "LiteLLM 网关日志（journalctl --user -u qwen4-gateway）：请求转发、429/400/401 等错误与回调异常。"
+};
+function updLogHint(){ $("#logHint").textContent = LOG_HINT[$("#logSel").value] || ""; }
+async function loadLogs(){
+  try{
+    const name = $("#logSel").value;
+    const r = await fetch(`/api/logs?name=${name}&lines=160`);
+    const t = await r.text();
+    const box = $("#logBox"); const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+    box.textContent = t || "（暂无日志：该服务尚无输出）";
+    if(stick) box.scrollTop = box.scrollHeight;
+  }catch(e){}
+}
+$("#btnLogRefresh").onclick = loadLogs;
+$("#logSel").onchange = ()=>{ updLogHint(); loadLogs(); };
+updLogHint();
+
+// ---------- loop ----------
+// ?tab=monitor|requests|tokens|config|logs 直达页签；?log=panel|llama|gateway 直达日志（方便书签/截图）
+(()=>{
+  const u=new URLSearchParams(location.search);
+  const lg=u.get("log");
+  if(lg && ["llama","panel","gateway"].includes(lg)){ $("#logSel").value=lg; updLogHint(); }
+  const t=u.get("tab");
+  if(t && ["monitor","requests","tokens","config","logs"].includes(t)) setTab(t);
+})();
+pollLive(); loadRequests();
+setInterval(pollLive, 2000);
+setInterval(()=>{ if(state.tab==="monitor") loadRequests(); }, 5000);
+setInterval(()=>{ if(state.tab==="logs" && $("#logAuto").checked) loadLogs(); }, 2500);
+setInterval(()=>{ if(state.tab==="tokens") loadTokens(); }, 15000);
+let rsTimer = null;
+window.addEventListener("resize", ()=>{ drawChart(); clearTimeout(rsTimer); rsTimer = setTimeout(()=>{ if(state.tab==="tokens") loadTokens(); }, 250); });
+</script>
+</body>
+</html>

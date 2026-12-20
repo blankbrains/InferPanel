@@ -1,0 +1,32 @@
+# ---- 敏感文件（密钥/凭据，绝不入库）----
+env
+*.env
+.env
+*.key
+*.pem
+secrets*
+
+# ---- 模型权重与下载产物 ----
+models/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+
+# ---- 日志与请求记录 ----
+logs/
+*.log
+*.jsonl
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- 编辑器/系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
