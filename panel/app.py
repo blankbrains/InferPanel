@@ -351,6 +351,29 @@ def req_totals() -> dict[str, Any]:
     return tot
 
 
+def recent_errors(window_s: int = 3600) -> dict[str, Any]:
+    """最近 window_s 秒内的失败请求统计（供监控页顶部错误提示条使用）。
+    复用 load_requests() 的 mtime+size 缓存，几乎零成本。"""
+    rows = load_requests()
+    if not rows:
+        return {"count": 0, "window_s": window_s, "latest": None}
+    cutoff = time.time() - window_s
+    recent = [r for r in rows if float(r.get("ts") or 0) >= cutoff and r.get("status") == "error"]
+    if not recent:
+        return {"count": 0, "window_s": window_s, "latest": None}
+    latest = max(recent, key=lambda r: float(r.get("ts") or 0))
+    err = str(latest.get("error") or "").strip()
+    return {
+        "count": len(recent),
+        "window_s": window_s,
+        "latest": {
+            "ts": latest.get("ts"),
+            "error": err[:160],
+            "model": latest.get("model"),
+        },
+    }
+
+
 # ---------------------------------------------------------------- token 统计
 COST_IN_PER_M = 0.4   # Qwen4-35B-A3B 云端参考价（元 / 百万输入 token）
 COST_OUT_PER_M = 2.4  # Qwen4-35B-A3B 云端参考价（元 / 百万输出 token）
@@ -474,6 +497,7 @@ def live():
         "config": cfg,
         "estimate": estimate(cfg),
         "totals": req_totals(),
+        "recent_errors": recent_errors(),
     }
 
 

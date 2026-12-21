@@ -3,12 +3,55 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="color-scheme" content="light dark"/>
 <title>Qwen4 控制台 · 本地推理面板</title>
+<script>
+  // 提前设主题，避免首屏闪一下深色（在 CSS/图表渲染前执行）
+  (function(){
+    try{
+      var s = localStorage.getItem("qwen4-theme");
+      if(s !== "light" && s !== "dark"){
+        var h = new Date().getHours();
+        s = (h >= 18 || h < 7) ? "dark" : "light";
+      }
+      document.documentElement.setAttribute("data-theme", s);
+    }catch(e){ document.documentElement.setAttribute("data-theme", "dark"); }
+  })();
+</script>
 <style>
 :root{
   --bg:#0a0e13; --panel:#0e141b; --card:#121a23; --card2:#0f161e; --line:#1d2937;
   --txt:#e6edf3; --muted:#8b98a5; --dim:#5d6b7a;
   --green:#3fb950; --blue:#58a6ff; --amber:#d29922; --red:#f85149; --purple:#bc8cff; --teal:#39c5cf;
+  /* 表面色（按钮/输入框/表格/浮层）——集中定义，主题切换只改这一组 */
+  --btn-bg:#16202b; --btn-bg-h:#1c2936;
+  --input-bg:#0c1319; --preset-bg:#0f1720;
+  --row-hover:#142030; --td-line:#16212c; --kv-line:#1a2532; --bar-bg:#1b2734;
+  --nav-hover:#141d27; --nav-active:#16222e; --nav-active-line:#22303f;
+  --modal-bg:rgba(2,6,10,.72); --modal-line:#26374a; --tip-bg:#182330; --tip-line:#2b3d50;
+  --code-bg:#0a1016; --code-txt:#b6c2cf; --code-txt2:#9fb0c2;
+  --tag-ok-bg:#0f1f14; --tag-err-bg:#231110;
+  --err-txt:#ffb4ae; --focus:#2f6feb; --logo-g1:#2ea043; --logo-g2:#1f6feb;
+  --halo-ok:rgba(63,185,80,.15); --halo-warn:rgba(210,153,34,.15); --halo-err:rgba(248,81,73,.15);
+  --btn-pri:#238636; --btn-pri-h:#2ea043;
+  --shadow:0 20px 60px rgba(0,0,0,.55);
+}
+/* ===================== 浅色主题 ===================== */
+:root[data-theme="light"]{
+  --bg:#f4f6f9; --panel:#ffffff; --card:#ffffff; --card2:#f6f8fa; --line:#d8dee6;
+  --txt:#1b2330; --muted:#5c6a7d; --dim:#8a97a8;
+  --green:#1f883d; --blue:#1a6fd4; --amber:#a86d00; --red:#cf222e; --purple:#8250df; --teal:#0e8f99;
+  --btn-bg:#f6f8fa; --btn-bg-h:#eceff3;
+  --input-bg:#ffffff; --preset-bg:#f6f8fa;
+  --row-hover:#eef2f7; --td-line:#e8ecf1; --kv-line:#e4e9ef; --bar-bg:#e4e9ef;
+  --nav-hover:#eef2f7; --nav-active:#e7edf5; --nav-active-line:#cfd8e3;
+  --modal-bg:rgba(27,35,48,.32); --modal-line:#d8dee6; --tip-bg:#ffffff; --tip-line:#d8dee6;
+  --code-bg:#f6f8fa; --code-txt:#3a4657; --code-txt2:#5c6a7d;
+  --tag-ok-bg:#e8f6ec; --tag-err-bg:#fdecee;
+  --err-txt:#a40e26; --focus:#0969da; --logo-g1:#1f883d; --logo-g2:#0969da;
+  --halo-ok:rgba(31,136,61,.14); --halo-warn:rgba(168,109,0,.16); --halo-err:rgba(207,34,46,.14);
+  --btn-pri:#1f883d; --btn-pri-h:#1a7f37;
+  --shadow:0 12px 34px rgba(27,35,48,.14);
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
@@ -18,12 +61,12 @@ a{color:var(--blue)}
 /* sidebar */
 .side{width:216px;flex:0 0 216px;background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}
 .brand{display:flex;align-items:center;gap:10px;padding:2px 6px 14px}
-.logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#2ea043,#1f6feb);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:#fff}
+.logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--logo-g1),var(--logo-g2));display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:#fff}
 .brand h1{font-size:15px;margin:0;font-weight:600}
 .brand small{display:block;color:var(--muted);font-size:11px;font-weight:400}
 .nav-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:var(--muted);cursor:pointer;border:1px solid transparent;background:none;width:100%;text-align:left;font-size:13.5px}
-.nav-item:hover{background:#141d27;color:var(--txt)}
-.nav-item.active{background:#16222e;color:var(--txt);border-color:#22303f}
+.nav-item:hover{background:var(--nav-hover);color:var(--txt)}
+.nav-item.active{background:var(--nav-active);color:var(--txt);border-color:var(--nav-active-line)}
 .nav-item svg{width:16px;height:16px;flex:0 0 16px}
 .side-foot{margin-top:auto;border-top:1px solid var(--line);padding-top:12px;font-size:12px;color:var(--muted)}
 .side-foot .mname{color:var(--txt);font-weight:600;font-size:13px}
@@ -35,9 +78,9 @@ a{color:var(--blue)}
 .pills{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:4px 11px;font-size:12px;color:var(--muted)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block}
-.dot.ok{background:var(--green);box-shadow:0 0 0 3px rgba(63,185,80,.15)}
-.dot.warn{background:var(--amber);box-shadow:0 0 0 3px rgba(210,153,34,.15)}
-.dot.err{background:var(--red);box-shadow:0 0 0 3px rgba(248,81,73,.15)}
+.dot.ok{background:var(--green);box-shadow:0 0 0 3px var(--halo-ok)}
+.dot.warn{background:var(--amber);box-shadow:0 0 0 3px var(--halo-warn)}
+.dot.err{background:var(--red);box-shadow:0 0 0 3px var(--halo-err)}
 /* cards */
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
 .card h3{margin:0 0 10px;font-size:13.5px;font-weight:600;color:var(--txt);display:flex;align-items:center;gap:8px}
@@ -48,15 +91,15 @@ a{color:var(--blue)}
 .st-title{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
 .st-sub{color:var(--muted);font-size:12px;margin-top:2px}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
-.btn{border:1px solid var(--line);background:#16202b;color:var(--txt);border-radius:8px;padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit}
-.btn:hover{background:#1c2936}
+.btn{border:1px solid var(--line);background:var(--btn-bg);color:var(--txt);border-radius:8px;padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit}
+.btn:hover{background:var(--btn-bg-h)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
-.btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
-.btn.primary:hover{background:#388bfd}
-.btn.danger{color:#ffb4ae;border-color:#5c2320}
-.btn.danger:hover{background:#2a1513}
-.btn.green{color:#7ee787;border-color:#1f4426}
-.btn.green:hover{background:#12251a}
+.btn.primary{background:var(--btn-pri);border-color:var(--btn-pri);color:#fff}
+.btn.primary:hover{background:var(--btn-pri-h)}
+.btn.danger{color:var(--red);border-color:var(--red)}
+.btn.danger:hover{background:var(--tag-err-bg)}
+.btn.green{color:var(--green);border-color:var(--green)}
+.btn.green:hover{background:var(--tag-ok-bg)}
 .btn.sm{padding:4px 10px;font-size:12px;border-radius:7px}
 .grid6{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
 .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -67,7 +110,7 @@ a{color:var(--blue)}
 .metric .val{font-size:26px;font-weight:600;letter-spacing:-.3px;margin-top:6px;font-variant-numeric:tabular-nums}
 .metric .val small{font-size:12px;color:var(--muted);font-weight:400;margin-left:3px}
 .metric .sub{font-size:11.5px;color:var(--dim);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bar{height:4px;border-radius:2px;background:#1b2734;margin-top:9px;overflow:hidden}
+.bar{height:4px;border-radius:2px;background:var(--bar-bg);margin-top:9px;overflow:hidden}
 .bar>i{display:block;height:100%;border-radius:2px;background:var(--green);width:0;transition:width .4s}
 .bar.blue>i{background:var(--blue)} .bar.amber>i{background:var(--amber)} .bar.purple>i{background:var(--purple)}
 canvas{width:100%;display:block}
@@ -77,46 +120,53 @@ canvas{width:100%;display:block}
 .donut-wrap{display:flex;gap:18px;align-items:center}
 .kv{font-size:12.5px;color:var(--muted)}
 .kv b{color:var(--txt);font-weight:500}
-.kv-row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed #1a2532}
+.kv-row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed var(--kv-line)}
 .kv-row:last-child{border-bottom:none}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{color:var(--muted);font-weight:500;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-td{padding:7px 8px;border-bottom:1px solid #16212c;white-space:nowrap;font-variant-numeric:tabular-nums}
+td{padding:7px 8px;border-bottom:1px solid var(--td-line);white-space:nowrap;font-variant-numeric:tabular-nums}
 tr:last-child td{border-bottom:none}
 td.num,th.num{text-align:right}
 .tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;border:1px solid var(--line);color:var(--muted)}
-.tag.ok{color:#7ee787;border-color:#1f4426;background:#0f1f14}
-.tag.err{color:#ffb4ae;border-color:#5c2320;background:#231110}
+.tag.ok{color:var(--green);border-color:var(--green);background:var(--tag-ok-bg)}
+.tag.err{color:var(--red);border-color:var(--red);background:var(--tag-err-bg)}
 .empty{color:var(--dim);text-align:center;padding:22px 0}
 /* config */
 .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 22px}
 .field label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px}
 .field .hint{font-size:11.5px;color:var(--dim);margin-top:5px}
-select,input[type=number]{width:100%;background:#0c1319;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 10px;font-size:13.5px;font-family:inherit;outline:none}
-select:focus,input:focus{border-color:#2f6feb}
+select,input[type=number]{width:100%;background:var(--input-bg);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 10px;font-size:13.5px;font-family:inherit;outline:none}
+select:focus,input:focus{border-color:var(--focus)}
 .preset-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
-.preset{border:1px solid var(--line);background:#0f1720;color:var(--muted);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;font-family:inherit}
-.preset:hover{color:var(--txt);border-color:#2c3d50}
+.preset{border:1px solid var(--line);background:var(--preset-bg);color:var(--muted);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;font-family:inherit}
+.preset:hover{color:var(--txt);border-color:var(--muted)}
 .summary{background:var(--card2);border:1px dashed var(--line);border-radius:10px;padding:12px 14px;font-size:12.5px;color:var(--muted);line-height:1.9}
 .summary b{color:var(--txt);font-weight:500}
 .warnline{color:var(--amber)}
 .errline{color:var(--red)}
-pre.log{background:#0a1016;border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.55;color:#b6c2cf;overflow:auto;max-height:64vh;white-space:pre-wrap;word-break:break-all;margin:0;font-family:Consolas,"Cascadia Mono",Menlo,monospace}
+/* 最近错误提示条（监控页顶部） */
+.errbar{display:none;align-items:center;gap:10px;background:var(--tag-err-bg);border:1px solid var(--red);border-left:4px solid var(--red);border-radius:10px;padding:9px 14px;font-size:12.5px;color:var(--txt);margin-bottom:12px}
+.errbar.show{display:flex}
+.errbar b{color:var(--err-txt);font-weight:600}
+.errbar .eb-msg{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.errbar .eb-icon{flex:0 0 auto;font-size:14px;line-height:1}
+.errbar .btn{flex:0 0 auto}
+pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.55;color:var(--code-txt);overflow:auto;max-height:64vh;white-space:pre-wrap;word-break:break-all;margin:0;font-family:Consolas,"Cascadia Mono",Menlo,monospace}
 /* requests / pagination / modal */
 .filter-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.filter-row input[type=text],.filter-row input:not([type]){background:#0c1319;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 10px;font-size:13px;font-family:inherit;outline:none;min-width:220px;flex:1;max-width:380px}
-.filter-row input:focus{border-color:#2f6feb}
+.filter-row input[type=text],.filter-row input:not([type]){background:var(--input-bg);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 10px;font-size:13px;font-family:inherit;outline:none;min-width:220px;flex:1;max-width:380px}
+.filter-row input:focus{border-color:var(--focus)}
 .pager{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px}
 .pager .btn.sm{padding:4px 10px;min-width:34px}
 .pager .dim{color:var(--dim);font-size:12px;padding:0 2px}
 .pager .spacer{flex:1}
 tr.clickable{cursor:pointer}
-tr.clickable:hover td{background:#142030}
+tr.clickable:hover td{background:var(--row-hover)}
 .btn.link{background:none;border:none;color:var(--blue);padding:2px 4px;font-size:12px}
 .btn.link:hover{text-decoration:underline}
-.modal{position:fixed;inset:0;background:rgba(2,6,10,.72);display:none;align-items:flex-start;justify-content:center;padding:48px 20px;z-index:60;overflow-y:auto}
+.modal{position:fixed;inset:0;background:var(--modal-bg);display:none;align-items:flex-start;justify-content:center;padding:48px 20px;z-index:60;overflow-y:auto}
 .modal.open{display:flex}
-.modal-card{background:var(--card);border:1px solid #26374a;border-radius:14px;width:min(880px,100%);padding:18px 20px 20px;box-shadow:0 20px 60px rgba(0,0,0,.55)}
+.modal-card{background:var(--card);border:1px solid var(--modal-line);border-radius:14px;width:min(880px,100%);padding:18px 20px 20px;box-shadow:var(--shadow)}
 .modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .modal-head b{font-size:15px}
 .detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px;margin-bottom:12px}
@@ -124,29 +174,29 @@ tr.clickable:hover td{background:#142030}
 .detail-item .k{font-size:11px;color:var(--dim);margin-bottom:2px}
 .detail-item .v{font-size:13px;color:var(--txt);word-break:break-all;font-variant-numeric:tabular-nums}
 .detail-sec{font-size:12px;color:var(--muted);margin:14px 0 6px;font-weight:600;letter-spacing:.2px}
-.preview-box{background:#0a1016;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:12.5px;color:#c3ced9;white-space:pre-wrap;word-break:break-word;max-height:150px;overflow:auto;line-height:1.6}
-.jsonbox{background:#0a1016;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:11.5px;color:#9fb0c2;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;font-family:Consolas,Menlo,monospace;margin:0}
+.preview-box{background:var(--code-bg);border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:12.5px;color:var(--code-txt);white-space:pre-wrap;word-break:break-word;max-height:150px;overflow:auto;line-height:1.6}
+.jsonbox{background:var(--code-bg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:11.5px;color:var(--code-txt2);white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;font-family:Consolas,Menlo,monospace;margin:0}
 details{margin-top:12px}
 details summary{cursor:pointer;color:var(--muted);font-size:12px}
 /* token page */
 .tok-charts{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;margin-top:12px}
 .chart-wrap{position:relative}
-.chart-tip{position:absolute;pointer-events:none;background:#182330;border:1px solid #2b3d50;border-radius:8px;padding:7px 10px;font-size:12px;color:var(--txt);white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45);display:none;z-index:5;line-height:1.6}
+.chart-tip{position:absolute;pointer-events:none;background:var(--tip-bg);border:1px solid var(--tip-line);border-radius:8px;padding:7px 10px;font-size:12px;color:var(--txt);white-space:nowrap;box-shadow:var(--shadow);display:none;z-index:5;line-height:1.6}
 .tok-donut{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
 .tok-legend{flex:1;min-width:160px}
-.tok-legend .lg{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px dashed #1a2532;font-size:12.5px;color:var(--muted)}
+.tok-legend .lg{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px dashed var(--kv-line);font-size:12.5px;color:var(--muted)}
 .tok-legend .lg:last-child{border-bottom:none}
 .tok-legend .lg i{width:9px;height:9px;border-radius:2px;flex:0 0 9px}
 .tok-legend .lg b{margin-left:auto;color:var(--txt);font-weight:500;font-variant-numeric:tabular-nums}
-.delta-up{color:#58a6ff}.delta-down{color:var(--muted)}
+.delta-up{color:var(--green)}.delta-down{color:var(--muted)}
 .help-tip{font-size:11.5px;color:var(--dim);margin-top:6px;line-height:1.6}
 /* tabs */
 .tab{display:none}
 .tab.active{display:block}
 /* toast */
 #toast{position:fixed;right:22px;bottom:22px;display:flex;flex-direction:column;gap:8px;z-index:99}
-.tmsg{background:#182330;border:1px solid #2b3d50;color:var(--txt);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 8px 26px rgba(0,0,0,.4);max-width:420px}
-.tmsg.ok{border-color:#1f4426}.tmsg.err{border-color:#5c2320}
+.tmsg{background:var(--tip-bg);border:1px solid var(--tip-line);color:var(--txt);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:var(--shadow);max-width:420px}
+.tmsg.ok{border-color:var(--green)}.tmsg.err{border-color:var(--red)}
 @media (max-width:1080px){.grid6{grid-template-columns:repeat(3,minmax(0,1fr))}.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:1fr}}
 @media (max-width:760px){.side{display:none}.main{padding:16px}.grid6{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid{grid-template-columns:1fr}}
 </style>
@@ -182,12 +232,21 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
       <div class="pills">
         <span class="pill"><span class="dot" id="pillLlama"></span>推理服务 <span id="pillLlamaTxt">—</span></span>
         <span class="pill"><span class="dot" id="pillGw"></span>网关 :4000 <span id="pillGwTxt">—</span></span>
+        <button class="pill" id="btnTheme" title="切换白天 / 夜晚显示" style="cursor:pointer">
+          <span id="themeIcon">☾</span><span id="themeTxt">夜晚</span>
+        </button>
         <span class="pill" id="clock">--:--:--</span>
       </div>
     </div>
 
     <!-- ===================== 监控 ===================== -->
     <section class="tab active" id="tab-monitor">
+      <div class="errbar" id="errBar">
+        <span class="eb-icon">⚠</span>
+        <span class="eb-msg" id="ebMsg">最近 1 小时有失败请求</span>
+        <button class="btn sm danger" id="btnErrGo">查看失败记录 →</button>
+      </div>
+
       <div class="card statusbar">
         <div class="st-left">
           <div>
@@ -547,6 +606,14 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
             <div class="hint">对标：Qwen4 官方 128K/256K、GPT-6.3 128K、DeepSeek V4 Flash 384K。客户端自带 max_tokens 时以客户端为准。</div>
           </div>
         </div>
+        <div class="card mt" style="padding:14px 16px">
+          <div class="flex" style="margin-bottom:4px">
+            <h3 style="margin:0">显存预估分布 <span class="sub">实测标定口径 · 随参数实时更新</span></h3>
+            <div class="legend" id="vramLegend"></div>
+          </div>
+          <canvas id="vramStack" height="112" style="height:112px"></canvas>
+          <div id="vramMeta" class="kv" style="margin-top:8px;color:var(--muted)">—</div>
+        </div>
         <div class="summary mt" id="cfgSummary">—</div>
         <div class="btns mt">
           <button class="btn primary" id="btnSaveCfg">保存并重启模型服务</button>
@@ -588,6 +655,80 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
 
 <script>
 const $ = s => document.querySelector(s);
+
+// ---------- 主题（白天 / 夜晚）----------
+// canvas 图表里画的是硬编码颜色，切主题后必须重绘
+const CHART_COLORS = {
+  dark:  { grid:"#1a2532", axis:"#5d6b7a", axis2:"#7b6aa8", track:"#1b2734",
+           txt:"#e6edf3", muted:"#8b98a5",
+           util:"#3fb950", vram:"#58a6ff", tps:"#bc8cff",
+           prompt:"#58a6ff", completion:"#3fb950", cached:"#39c5cf",
+           warn:"#d29922", err:"#f85149",
+           seg1:"#58a6ff", seg2:"#3fb950", seg3:"#39c5cf", seg4:"#bc8cff", seg5:"#d29922" },
+  light: { grid:"#e4e9ef", axis:"#8a97a8", axis2:"#8250df", track:"#e4e9ef",
+           txt:"#1b2330", muted:"#5c6a7d",
+           util:"#1f883d", vram:"#1a6fd4", tps:"#8250df",
+           prompt:"#1a6fd4", completion:"#1f883d", cached:"#0e8f99",
+           warn:"#a86d00", err:"#cf222e",
+           seg1:"#1a6fd4", seg2:"#1f883d", seg3:"#0e8f99", seg4:"#8250df", seg5:"#a86d00" },
+};
+let THEME = "dark";
+function themeColors(){ return CHART_COLORS[THEME] || CHART_COLORS.dark; }
+
+// 重绘所有 canvas 图表（canvas 颜色不跟随 CSS 变量，切主题后必须重画）
+// 包在函数里，避免定义顺序带来的 TDZ 问题（本块在 state / tok* 定义之前执行）
+function redrawChartsForTheme(){
+  try{ drawChart(); }catch(e){}
+  try{
+    const st = state && state.live;
+    if(st){
+      const slots = (st.profile && st.profile.slots) || (st.config && Number(st.config.PARALLEL)) || 1;
+      drawDonut(Number(st.metrics.requests_processing||0) / (slots || 1));
+    }
+  }catch(e){}
+  try{
+    const T = state && state.tok;
+    if(T){
+      drawStackedBars("#tokDaily", "#tokDailyTip", T.daily||[], d=>String(d.date||"").slice(5), {tipTitle:d=>d.date});
+      drawStackedBars("#tokHourly", "#tokHourlyTip", T.hourly||[], d=>String(d.hour).padStart(2,"0")+":00",
+        {tipTitle:d=>`${String(d.hour).padStart(2,"0")}:00 - ${String(d.hour).padStart(2,"0")}:59`});
+      const ts = T.today_stats || {}, cached = Math.min(ts.cached||0, ts.prompt||0), C = themeColors();
+      drawTokDonut([
+        {name:"提示（未命中缓存）", value: Math.max(0, (ts.prompt||0) - cached), color: C.prompt},
+        {name:"提示（缓存命中）", value: cached, color: C.cached},
+        {name:"输出（生成）", value: ts.completion||0, color: C.completion},
+      ], toks(ts.total), "今日 tokens");
+    }
+  }catch(e){}
+  try{ if(_vramEst) renderVramStack(_vramEst); }catch(e){}
+}
+
+function applyTheme(t, save=true){
+  THEME = (t === "light") ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", THEME);
+  const light = THEME === "light";
+  const icon = $("#themeIcon"), txt = $("#themeTxt");
+  if(icon) icon.textContent = light ? "☀" : "☾";
+  if(txt) txt.textContent = light ? "白天" : "夜晚";
+  if(save){ try{ localStorage.setItem("qwen4-theme", THEME); }catch(e){} }
+  redrawChartsForTheme();
+}
+$("#btnTheme").onclick = ()=> applyTheme(THEME === "dark" ? "light" : "dark");
+(function initTheme(){
+  let saved = null;
+  try{ saved = localStorage.getItem("qwen4-theme"); }catch(e){}
+  if(saved !== "light" && saved !== "dark"){
+    // 无保存值时跟随系统：晚上（18:00~07:00）默认夜晚
+    const h = new Date().getHours();
+    saved = (h >= 18 || h < 7) ? "dark" : "light";
+  }
+  applyTheme(saved, false);
+})();
+// ---------- 显存预估常量（与后端 app.py 保持一致）----------
+const VRAM_LIMIT_GIB = 46.5;  // 保存时的硬安全线
+const VRAM_WARN_GIB = 45;     // 建议上限
+const VRAM_MAX_GIB = 48;      // 物理显存上限
+
 const fmtInt = n => (n==null||isNaN(n)) ? "—" : Number(n).toLocaleString("zh-CN");
 const fmtGib = mib => (mib==null||isNaN(mib)) ? "—" : (mib/1024).toFixed(1);
 const toks = n => { n = Number(n||0); return n>=1e6 ? (n/1e6).toFixed(2)+"M" : n>=1e5 ? Math.round(n/1e3)+"K" : fmtInt(n); };
@@ -622,6 +763,8 @@ document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click", ()
   if(tab==="tokens") loadTokens();
   if(tab==="config") loadConfig();
   if(tab==="logs") loadLogs();
+  // 从隐藏切到可见后，canvas 才有真实宽度，需要重绘
+  if(tab==="config" && _vramEst) renderVramStack(_vramEst);
 }));
 
 // ---------- service controls ----------
@@ -697,6 +840,8 @@ function renderLive(d){
   $("#mReqsSub").textContent = T.errors ? `其中失败 ${T.errors} 次` : "经网关的调用";
   $("#mTokens").textContent = toks((T.prompt_tokens||0)+(T.completion_tokens||0));
   $("#mTokensSub").textContent = `提示 ${toks(T.prompt_tokens)} · 输出 ${toks(T.completion_tokens)}`;
+  // 最近 1 小时错误提示条
+  renderErrBar(d.recent_errors);
   // context panel
   const pr = prof.mode==="long" ? d.config : d.config;
   const slots = prof.slots || Number(d.config.PARALLEL), per = prof.per_slot || Number(d.config.CTX_PER_SLOT);
@@ -738,15 +883,16 @@ function drawChart(){
   const W = cv.clientWidth, H = 220;
   if(cv.width !== W*dpr){ cv.width = W*dpr; cv.height = H*dpr; }
   const ctx = cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  const C = themeColors();
   const pl=42, pr=46, pt=12, pb=24;
   const iw = W-pl-pr, ih = H-pt-pb;
   // grid
-  ctx.strokeStyle="#1a2532"; ctx.lineWidth=1; ctx.font="11px sans-serif"; ctx.fillStyle="#5d6b7a";
+  ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.font="11px sans-serif"; ctx.fillStyle=C.axis;
   for(let i=0;i<=4;i++){ const y=pt+ih*i/4; ctx.beginPath(); ctx.moveTo(pl,y); ctx.lineTo(W-pr,y); ctx.stroke(); ctx.textAlign="right"; ctx.fillText((100-i*25)+"%", pl-6, y+3); }
   const n = hist.t.length; if(n<2) return;
   // y right for tps
   const maxTps = Math.max(10, ...hist.tps)*1.15;
-  for(let i=0;i<=2;i++){ const v = maxTps*(2-i)/2; ctx.textAlign="left"; ctx.fillStyle="#7b6aa8"; ctx.fillText(v.toFixed(0), W-pr+6, pt+ih*i/2+3); }
+  for(let i=0;i<=2;i++){ const v = maxTps*(2-i)/2; ctx.textAlign="left"; ctx.fillStyle=C.axis2; ctx.fillText(v.toFixed(0), W-pr+6, pt+ih*i/2+3); }
   const x = i => pl + iw*i/(n-1);
   const line = (arr, max, color, fill)=>{
     ctx.beginPath();
@@ -758,25 +904,26 @@ function drawChart(){
       ctx.fillStyle=g; ctx.fill();
     }
   };
-  line(hist.tps, maxTps, "#bc8cff", null);
-  line(hist.util, 100, "#3fb950", "rgba(63,185,80,.10)");
-  line(hist.vram, 100, "#58a6ff", "rgba(88,166,255,.12)");
+  line(hist.tps, maxTps, C.tps, null);
+  line(hist.util, 100, C.util, THEME==="light" ? "rgba(31,136,61,.10)" : "rgba(63,185,80,.10)");
+  line(hist.vram, 100, C.vram, THEME==="light" ? "rgba(26,111,212,.12)" : "rgba(88,166,255,.12)");
   // x labels
-  ctx.fillStyle="#5d6b7a"; ctx.textAlign="left"; ctx.fillText(hhmmss(hist.t[0]), pl, H-7);
+  ctx.fillStyle=C.axis; ctx.textAlign="left"; ctx.fillText(hhmmss(hist.t[0]), pl, H-7);
   ctx.textAlign="right"; ctx.fillText(hhmmss(hist.t[n-1]), W-pr, H-7);
   ctx.textAlign="center"; ctx.fillText("tokens/s →", W-pr+22, pt-2>0?pt-2:10);
 }
 
 function drawDonut(ratio){
   const cv = $("#donut"); const ctx = cv.getContext("2d"); const dpr=window.devicePixelRatio||1;
+  const C = themeColors();
   const S=150; if(cv.width!==S*dpr){cv.width=S*dpr; cv.height=S*dpr;} ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,S,S);
   const cx=S/2, cy=S/2, r=56, lw=14;
-  ctx.lineWidth=lw; ctx.strokeStyle="#1b2734"; ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+  ctx.lineWidth=lw; ctx.strokeStyle=C.track; ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
   const p = Math.max(0, Math.min(1, ratio||0));
-  if(p>0){ ctx.strokeStyle = p>0.9 ? "#f85149" : p>0.7 ? "#d29922" : "#3fb950"; ctx.lineCap="round";
+  if(p>0){ ctx.strokeStyle = p>0.9 ? C.err : p>0.7 ? C.warn : C.util; ctx.lineCap="round";
     ctx.beginPath(); ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*p); ctx.stroke(); }
-  ctx.fillStyle="#e6edf3"; ctx.textAlign="center"; ctx.font="600 24px sans-serif"; ctx.fillText(Math.round(p*100)+"%", cx, cy+4);
-  ctx.fillStyle="#8b98a5"; ctx.font="11px sans-serif"; ctx.fillText("槽位占用", cx, cy+22);
+  ctx.fillStyle=C.txt; ctx.textAlign="center"; ctx.font="600 24px sans-serif"; ctx.fillText(Math.round(p*100)+"%", cx, cy+4);
+  ctx.fillStyle=C.muted; ctx.font="11px sans-serif"; ctx.fillText("槽位占用", cx, cy+22);
 }
 
 // ---------- requests ----------
@@ -895,9 +1042,9 @@ function openDetail(r){
     ["错误", r.error ? "有（见下）" : "无"],
   ];
   let body = `<div class="detail-grid">` + rows.map(([k,v])=>`<div class="detail-item"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("") + `</div>`;
-  if(r.error) body += `<div class="detail-sec">错误信息</div><div class="preview-box" style="color:#ffb4ae">${esc(r.error)}</div>`;
+  if(r.error) body += `<div class="detail-sec">错误信息</div><div class="preview-box" style="color:var(--err-txt)">${esc(r.error)}</div>`;
   if(r.prompt_preview) body += `<div class="detail-sec">输入预览（最后一条消息，截断）</div><div class="preview-box">${esc(r.prompt_preview)}</div>`;
-  if(r.reasoning_preview) body += `<div class="detail-sec">思考内容预览（截断）</div><div class="preview-box" style="color:#9fb0c2">${esc(r.reasoning_preview)}</div>`;
+  if(r.reasoning_preview) body += `<div class="detail-sec">思考内容预览（截断）</div><div class="preview-box" style="color:var(--code-txt2)">${esc(r.reasoning_preview)}</div>`;
   if(r.response_preview) body += `<div class="detail-sec">输出预览（截断）</div><div class="preview-box">${esc(r.response_preview)}</div>`;
   body += `<details><summary>原始记录 JSON</summary><pre class="jsonbox">${esc(JSON.stringify(r, null, 2))}</pre></details>`;
   $("#dmTitle").textContent = `请求详情 · ${fmtDT(r.ts)}`;
@@ -913,6 +1060,7 @@ document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeDetail(); })
 function drawStackedBars(cvId, tipId, items, labelFn, opts={}){
   const cv = $(cvId); if(!cv) return;
   const dpr = window.devicePixelRatio||1;
+  const C = themeColors();
   const W = Math.max(200, cv.clientWidth || 600), H = 230;
   if(cv.width !== Math.round(W*dpr)){ cv.width = W*dpr; cv.height = H*dpr; }
   const ctx = cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
@@ -920,7 +1068,7 @@ function drawStackedBars(cvId, tipId, items, labelFn, opts={}){
   const tops = items.map(d=>(Number(d.prompt||0)+Number(d.completion||0)));
   const max = Math.max(1, ...tops);
   const niceMax = (()=>{ const p=Math.pow(10, Math.floor(Math.log10(max))); const m=max/p; return (m<=1?1:m<=2?2:m<=5?5:10)*p; })();
-  ctx.font="11px sans-serif"; ctx.strokeStyle="#1a2532"; ctx.lineWidth=1; ctx.fillStyle="#5d6b7a";
+  ctx.font="11px sans-serif"; ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.fillStyle=C.axis;
   for(let i=0;i<=4;i++){
     const y=pt+ih*i/4; ctx.beginPath(); ctx.moveTo(pl,y); ctx.lineTo(W-pr,y); ctx.stroke();
     ctx.textAlign="right"; ctx.fillText(toks(Math.round(niceMax*(4-i)/4)), pl-7, y+3);
@@ -932,11 +1080,11 @@ function drawStackedBars(cvId, tipId, items, labelFn, opts={}){
     const x = pl + step*i + (step-bw)/2;
     const hp = ih*d.prompt/niceMax, hc = ih*d.completion/niceMax;
     let y = pt+ih;
-    if(hp>0){ ctx.fillStyle="#58a6ff"; ctx.fillRect(x, y-hp, bw, hp); y -= hp; }
-    if(hc>0){ ctx.fillStyle="#3fb950"; ctx.fillRect(x, y-hc, bw, hc); }
+    if(hp>0){ ctx.fillStyle=C.prompt; ctx.fillRect(x, y-hp, bw, hp); y -= hp; }
+    if(hc>0){ ctx.fillStyle=C.completion; ctx.fillRect(x, y-hc, bw, hc); }
     geo.push({x, w:bw, cx:pl+step*i+step/2, d});
   });
-  ctx.fillStyle="#5d6b7a";
+  ctx.fillStyle=C.axis;
   const every = Math.max(1, Math.ceil(n/8));
   ctx.textAlign="center";
   geo.forEach((g,i)=>{ if(i%every===0 || i===n-1) ctx.fillText(labelFn(items[i], i), g.cx, H-8); });
@@ -960,9 +1108,10 @@ function drawTokDonut(segs, centerText, centerSub){
   const ctx = cv.getContext("2d"); const S=170; const dpr=window.devicePixelRatio||1;
   if(cv.width!==S*dpr){ cv.width=S*dpr; cv.height=S*dpr; }
   ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,S,S);
+  const C = themeColors();
   const cx=S/2, cy=S/2, r=58, lw=16;
   const total = segs.reduce((a,s)=>a+s.value,0);
-  ctx.lineWidth=lw; ctx.strokeStyle="#1b2734"; ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+  ctx.lineWidth=lw; ctx.strokeStyle=C.track; ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
   if(total>0){
     let a0 = -Math.PI/2;
     segs.forEach(s=>{
@@ -972,8 +1121,8 @@ function drawTokDonut(segs, centerText, centerSub){
       a0 = a1;
     });
   }
-  ctx.fillStyle="#e6edf3"; ctx.textAlign="center"; ctx.font="600 19px sans-serif"; ctx.fillText(centerText, cx, cy+4);
-  ctx.fillStyle="#8b98a5"; ctx.font="11px sans-serif"; ctx.fillText(centerSub, cx, cy+21);
+  ctx.fillStyle=C.txt; ctx.textAlign="center"; ctx.font="600 19px sans-serif"; ctx.fillText(centerText, cx, cy+4);
+  ctx.fillStyle=C.muted; ctx.font="11px sans-serif"; ctx.fillText(centerSub, cx, cy+21);
 }
 
 async function loadTokens(){
@@ -1014,9 +1163,9 @@ async function loadTokens(){
     // donut
     const cached = Math.min(T.cached||0, T.prompt||0);
     const segs = [
-      {name:"提示（未命中缓存）", value: Math.max(0, T.prompt - cached), color:"#58a6ff"},
-      {name:"提示（缓存命中）", value: cached, color:"#39c5cf"},
-      {name:"输出（生成）", value: T.completion||0, color:"#3fb950"},
+      {name:"提示（未命中缓存）", value: Math.max(0, T.prompt - cached), color: themeColors().prompt},
+      {name:"提示（缓存命中）", value: cached, color: themeColors().cached},
+      {name:"输出（生成）", value: T.completion||0, color: themeColors().completion},
     ];
     drawTokDonut(segs, toks(T.total), "今日 tokens");
     $("#tokLegend").innerHTML = segs.map(s=>`<div class="lg"><i style="background:${s.color}"></i>${s.name}<b>${toks(s.value)} · ${pctStr(T.total ? s.value/T.total : 0)}</b></div>`).join("")
@@ -1085,13 +1234,110 @@ async function loadConfig(){
     renderCfgSummary({config: c, estimate: j.estimate, profile: j.profile});
   }catch(e){ toast("读取配置失败", "err"); }
 }
+// 显存预估堆叠条形图：权重 / 主 KV / MTP 草稿 / 计算缓冲 / 杂项，
+// 标出 45 GiB 建议线与 46.5 GiB 安全线，超出部分标红
+let _vramEst = null;
+function renderVramStack(e){
+  const cv = $("#vramStack"); if(!cv) return;
+  _vramEst = e;
+  const C = themeColors();
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.max(300, cv.clientWidth || 600), H = 112;
+  cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  const segs = [
+    {name:"权重",          value:Number(e.weights_gib)||0, color:C.seg1},
+    {name:"主 KV / 索引器", value:Number(e.kv_gib)||0,      color:C.seg2},
+    {name:"MTP 草稿",       value:Number(e.draft_gib)||0,    color:C.seg3},
+    {name:"计算缓冲 / 状态", value:Number(e.compute_gib)||0,  color:C.seg4},
+    {name:"杂项",          value:Number(e.misc_gib)||0,      color:C.seg5},
+  ].filter(s=>s.value>0);
+  // 图例
+  const lg = $("#vramLegend");
+  if(lg) lg.innerHTML = segs.map(s=>`<span><i style="background:${s.color};height:8px;width:8px;border-radius:2px"></i>${s.name} ${s.value.toFixed(2)}</span>`).join("");
+  const total = segs.reduce((a,s)=>a+s.value,0);
+  const pl=8, pr=8, barY=34, barH=30;
+  const iw = W-pl-pr;
+  const axisMax = Math.max(VRAM_MAX_GIB, Math.ceil(total));
+  const xOf = g => pl + iw*(g/axisMax);
+  // 背景轨道
+  ctx.fillStyle = C.track;
+  const rr=6, bw=iw, by=barY, bh=barH;
+  ctx.beginPath();
+  ctx.moveTo(pl+rr,by); ctx.lineTo(pl+bw-rr,by); ctx.arcTo(pl+bw,by,pl+bw,by+rr,rr);
+  ctx.lineTo(pl+bw,by+bh-rr); ctx.arcTo(pl+bw,by+bh,pl+bw-rr,by+bh,rr);
+  ctx.lineTo(pl+rr,by+bh); ctx.arcTo(pl,by+bh,pl,by+bh-rr,rr);
+  ctx.lineTo(pl,by+rr); ctx.arcTo(pl,by,pl+rr,by,rr); ctx.fill();
+  // 分段堆叠（超出安全线的部分用红色叠加标示）
+  let acc = 0;
+  segs.forEach(s=>{
+    const x0 = xOf(acc), x1 = xOf(acc+s.value);
+    acc += s.value;
+    if(x1<=x0) return;
+    ctx.fillStyle = s.color;
+    ctx.fillRect(x0, by, x1-x0, bh);
+    if(x1 > xOf(VRAM_LIMIT_GIB)){
+      const ox0 = Math.max(x0, xOf(VRAM_LIMIT_GIB));
+      ctx.fillStyle = C.err;
+      ctx.fillRect(ox0, by, x1-ox0, bh);
+    }
+  });
+  // 安全线 / 上限线
+  const drawTick = (gib, label, color, dash) => {
+    const x = xOf(gib);
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+    if(dash) ctx.setLineDash([4,3]);
+    ctx.beginPath(); ctx.moveTo(x, by-10); ctx.lineTo(x, by+bh+10); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = color; ctx.font = "10px sans-serif"; ctx.textAlign = gib>VRAM_MAX_GIB/2 ? "right" : "left";
+    ctx.fillText(label, gib>VRAM_MAX_GIB/2 ? x-3 : x+3, by-13);
+  };
+  drawTick(VRAM_WARN_GIB, "建议 ≤45", C.warn, true);
+  drawTick(VRAM_LIMIT_GIB, "安全线 46.5", C.err, false);
+  // 底部刻度
+  ctx.fillStyle = C.axis; ctx.font = "10px sans-serif"; ctx.textAlign = "center";
+  [0,12,24,36,48].forEach(g=>{ if(g<=axisMax) ctx.fillText(g, xOf(g), by+bh+20); });
+  ctx.fillText("GiB", xOf(axisMax), by+bh+20);
+  // 顶部总量
+  ctx.fillStyle = C.txt; ctx.font = "600 13px sans-serif"; ctx.textAlign = "left";
+  ctx.fillText(`合计 ${total.toFixed(2)} GiB / ${VRAM_MAX_GIB} GiB`, pl, 16);
+  const meta = $("#vramMeta");
+  if(meta){
+    let txt;
+    if(total > VRAM_LIMIT_GIB) txt = `<span class="errline">超出安全线 ${(total-VRAM_LIMIT_GIB).toFixed(2)} GiB，保存会被拒绝</span>`;
+    else if(total > VRAM_WARN_GIB) txt = `<span class="warnline">高于建议线 ${(total-VRAM_WARN_GIB).toFixed(2)} GiB，启动可能吃紧</span>`;
+    else txt = `<span style="color:var(--green)">安全余量 ${(VRAM_LIMIT_GIB-total).toFixed(2)} GiB</span>`;
+    meta.innerHTML = txt;
+  }
+}
+// ---------- 最近错误提示条（监控页顶部）----------
+function renderErrBar(re){
+  const bar = $("#errBar"); if(!bar) return;
+  if(!re || !re.count){ bar.classList.remove("show"); return; }
+  const mins = Math.round((re.window_s||3600)/60);
+  let msg = `最近 ${mins/60 >= 1 ? (mins/60).toFixed(0)+" 小时" : mins+" 分钟"}有 <b>${fmtInt(re.count)}</b> 次请求失败`;
+  if(re.latest){
+    msg += ` · 最近一次 ${hhmmss(re.latest.ts)}`;
+    if(re.latest.error) msg += `：${esc(re.latest.error)}`;
+  }
+  $("#ebMsg").innerHTML = msg;
+  bar.classList.add("show");
+}
+$("#btnErrGo").onclick = ()=>{
+  setTab("requests");
+  REQ.status = "error"; $("#reqStatus").value = "error"; REQ.page = 1;
+  loadRequestsFull();
+};
+
 function renderCfgSummary(j){
   const c = j.config, e = j.estimate;
+  renderVramStack(e);
   const total = Number(c.CTX_PER_SLOT) * Number(c.PARALLEL);
-  const fits = e.total_gib <= 46.5;
-  let judge = `<span style="color:var(--green)">在安全范围内（≤46.5 GiB 实测口径）</span>`;
-  if(!fits) judge = `<span class="errline">超出安全线 46.5 GiB，保存会被拒绝（按实测口径已计入索引器 KV / MTP 草稿 / 计算缓冲；可减槽位或上下文、关闭 MTP、换 q4_0 KV）</span>`;
-  else if(e.total_gib > 45) judge = `<span class="warnline">接近 48G 上限，启动可能吃紧（建议 ≤45 GiB）</span>`;
+  const fits = e.total_gib <= VRAM_LIMIT_GIB;
+  let judge = `<span style="color:var(--green)">在安全范围内（≤${VRAM_LIMIT_GIB} GiB 实测口径）</span>`;
+  if(!fits) judge = `<span class="errline">超出安全线 ${VRAM_LIMIT_GIB} GiB，保存会被拒绝（按实测口径已计入索引器 KV / MTP 草稿 / 计算缓冲；可减槽位或上下文、关闭 MTP、换 q4_0 KV）</span>`;
+  else if(e.total_gib > VRAM_WARN_GIB) judge = `<span class="warnline">接近 48G 上限，启动可能吃紧（建议 ≤${VRAM_WARN_GIB} GiB）</span>`;
   const reaMap = {auto:"auto（模板自动）", on:"on（开启思考）", off:"off（关闭思考）"};
   const effMap = {default:"default（=high）", low:"low", high:"high", xhigh:"xhigh", off:"off"};
   const bud = Number(c.REASONING_BUDGET), nmax = Number(c.MAX_OUTPUT);
@@ -1101,7 +1347,7 @@ function renderCfgSummary(j){
   const prof = j.profile || liveProf || {};
   $("#cfgSummary").innerHTML = `
     总上下文：<b>${ctxStr(total)}</b>（${c.PARALLEL} 槽 × 每槽 ${ctxStr(Number(c.CTX_PER_SLOT))}）· MTP <b>${String(c.MTP) === "0" ? "关" : "开"}</b> · KV <b>${c.KV_TYPE}</b><br/>
-    显存预估（实测标定）：权重 <b>${e.weights_gib} GiB</b> + 主 KV/索引器 <b>${e.kv_gib} GiB</b> + MTP 草稿 <b>${e.draft_gib} GiB</b> + 计算缓冲/状态 <b>${e.compute_gib} GiB</b> + 杂项 <b>${e.misc_gib} GiB</b> = <b>${e.total_gib} GiB</b><br/>
+    显存预估明细：权重 <b>${e.weights_gib} GiB</b> + 主 KV/索引器 <b>${e.kv_gib} GiB</b> + MTP 草稿 <b>${e.draft_gib} GiB</b> + 计算缓冲/状态 <b>${e.compute_gib} GiB</b> + 杂项 <b>${e.misc_gib} GiB</b> = <b>${e.total_gib} GiB</b><br/>
     思考：模式 <b>${reaMap[c.REASONING]||c.REASONING}</b> · 强度 <b>${effMap[c.REASONING_EFFORT]||c.REASONING_EFFORT}</b> · 预算 <b>${budTxt}</b> · 默认最大输出 <b>${outTxt}</b><br/>
     判定：${judge}<br/>
     <span style="color:var(--dim)">当前实际生效：${prof && prof.mode ? (prof.mode==="long"?"长上下文档":"兜底小档") + "，" + prof.slots + " 槽 × " + ctxStr(prof.per_slot) : "尚未启动"} · 空闲显存低于 MIN_FREE_FOR_LONG 时启动自动用兜底小档；任一档启动 30 秒内显存不足会自动回退兜底小档</span>`;
@@ -1115,6 +1361,8 @@ function schedulePreview(){
       const j = await r.json();
       if(!r.ok){ $("#cfgSummary").innerHTML = `<span class="errline">${j.detail || "参数不合法"}</span>`; return; }
       renderCfgSummary(j);
+      // 配置页可见时重绘显存图（canvas 在隐藏容器里 clientWidth 为 0）
+      if(state.tab === "config") renderVramStack(j.estimate);
     }catch(e){}
   }, 120);
 }
