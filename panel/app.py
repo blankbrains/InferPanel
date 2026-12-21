@@ -302,18 +302,22 @@ def estimate(cfg: dict[str, str]) -> dict[str, Any]:
 LITELLM_CONF = BASE / "litellm/config.yaml"
 
 
-def sync_gateway_limits(cfg: dict[str, str]) -> None:
+def sync_gateway_limits(cfg: dict[str, str]) -> bool:
     """把网关 config.yaml 的 max_input_tokens 同步为当前配置的总上下文。
-    避免面板调小上下文后，网关仍宣称 1M，客户端发大请求被拒（ContextWindowExceeded）。"""
+    避免面板调小上下文后，网关仍宣称 1M，客户端发大请求被拒（ContextWindowExceeded）。
+    返回 True 表示确实改写了文件（调用方据此决定要不要重启网关）。"""
     try:
         total = int(cfg["CTX_PER_SLOT"]) * int(cfg["PARALLEL"])
         txt = LITELLM_CONF.read_text(encoding="utf-8")
         new = re.sub(r"max_input_tokens:\s*\d+", f"max_input_tokens: {total}", txt)
-        if new != txt:
-            LITELLM_CONF.write_text(new, encoding="utf-8")
-            plog(f"[网关] max_input_tokens 已同步为 {total}（当前总上下文）")
+        if new == txt:
+            return False
+        LITELLM_CONF.write_text(new, encoding="utf-8")
+        plog(f"[网关] max_input_tokens 已同步为 {total}（当前总上下文）")
+        return True
     except Exception as e:  # noqa
         plog(f"[网关] 同步 max_input_tokens 失败（不影响模型服务）：{e}", "warning")
+        return False
 
 
 def profile_runtime() -> dict[str, Any]:
@@ -439,6 +443,144 @@ def _bucket_out(b: dict[str, Any]) -> dict[str, Any]:
     out["cache_ratio"] = round(b["cached"] / b["prompt"], 4) if b["prompt"] else 0
     out["cost_ref_cny"] = round(b["prompt"] / 1e6 * COST_IN_PER_M + b["completion"] / 1e6 * COST_OUT_PER_M, 4)
     return out
+
+
+# ---------------------------------------------------------------- 延迟分位数 / 阶段瀑布
+def _pct(sorted_vals: list[float], p: float) -> Optional[float]:
+    """线性插值分位数（与 numpy.percentile 默认口径一致）。入参需已升序。"""
+    n = len(sorted_vals)
+    if not n:
+        return None
+    if n == 1:
+        return round(sorted_vals[0], 3)
+    k = (n - 1) * max(0.0, min(1.0, p))
+    lo = int(k)
+    hi = min(lo + 1, n - 1)
+    return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (k - lo), 3)
+
+
+def _stage_of(r: dict[str, Any]) -> dict[str, Any]:
+    """把一条请求拆成链路阶段（秒）：
+       first = 请求进入 → 首字（排队 + prefill，即 TTFT；非流式请求等于总耗时）
+       gen   = 首字 → 收尾（逐 token 生成 + 回传）
+       只统计成功且有 duration_s 的记录；ttft 缺失或超出总耗时时返回 None（前端提示"旧记录未采集"）"""
+    if r.get("status") != "error":
+        try:
+            dur = float(r.get("duration_s") or 0)
+        except Exception:
+            dur = 0.0
+        if dur <= 0:
+            return {"stage": None, "reason": "无耗时记录"}
+        ttft = r.get("ttft_s")
+        try:
+            first = float(ttft) if ttft is not None else None
+        except Exception:
+            first = None
+        if first is None:
+            return {"stage": None, "reason": "旧记录未采集 TTFT"}
+        if first > dur:          # 数据异常（时钟/采集偏差）时钳到总耗时，避免画出负数段
+            first = dur
+        rest = max(0.0, dur - first)
+        if rest <= 0:            # 非流式：TTFT 即总耗时，没有可拆的生成段
+            return {"stage": [round(first, 3), 0.0], "reason": "非流式请求（无逐字阶段）"}
+        return {"stage": [round(first, 3), round(rest, 3)]}
+    return {"stage": None, "reason": "失败请求不计入分位数"}
+
+
+def latency_stats(n: int = 200) -> dict[str, Any]:
+    """最近 n 条成功请求的耗时 / TTFT / 生成速度分位数（P50 / P90 / P95 / P99），
+    并给出各指标的极慢与最快样本，供延迟看板做"离群点排查"。"""
+    rows = load_requests()
+    ok = [r for r in rows if r.get("status") != "error"]
+    window = ok[-n:] if n > 0 else []
+
+    durs: list[float] = []
+    ttfts: list[float] = []
+    speeds: list[float] = []
+    stages: list[list[float]] = []
+    skipped = 0
+    for r in window:
+        try:
+            d = float(r.get("duration_s") or 0)
+        except Exception:
+            d = 0.0
+        if d <= 0:
+            skipped += 1
+            continue
+        durs.append(d)
+        try:
+            t = r.get("ttft_s")
+            if t is not None:
+                tf = float(t)
+                if tf > 0:
+                    ttfts.append(min(tf, d))
+        except Exception:
+            pass
+        try:
+            c = int(r.get("completion_tokens") or 0)
+            if c > 0:
+                speeds.append(c / d)
+        except Exception:
+            pass
+        st = _stage_of(r).get("stage")
+        if st:
+            stages.append(st)
+
+    def _f(v: Any) -> float:
+        """宽容取数：脏字段（字符串 / None）一律当 0，不让单条坏记录拖垮整个看板"""
+        try:
+            return float(v or 0)
+        except Exception:
+            return 0.0
+
+    def block(vals: list[float], unit: str) -> dict[str, Any]:
+        s = sorted(vals)
+        return {
+            "n": len(s), "unit": unit,
+            "min": round(s[0], 2) if s else None,
+            "p50": _pct(s, 0.50), "p90": _pct(s, 0.90),
+            "p95": _pct(s, 0.95), "p99": _pct(s, 0.99),
+            "max": round(s[-1], 2) if s else None,
+            "avg": round(sum(s) / len(s), 2) if s else None,
+        }
+
+    slowest = sorted(window, key=lambda r: _f(r.get("duration_s")), reverse=True)[:5]
+    fastest = sorted((r for r in window if _f(r.get("duration_s")) > 0),
+                     key=lambda r: _f(r.get("duration_s")))[:3]
+
+    def slim(r: dict[str, Any]) -> dict[str, Any]:
+        dur = _f(r.get("duration_s"))
+        comp = _req_num(r, "completion_tokens")
+        ttf = _f(r.get("ttft_s"))
+        return {
+            "ts": r.get("ts"),
+            "duration_s": round(dur, 2),
+            "ttft_s": round(ttf, 2) if ttf > 0 else None,
+            "completion_tokens": comp,
+            "prompt_tokens": _req_num(r, "prompt_tokens"),
+            "speed": round(comp / dur, 1) if (dur > 0 and comp > 0) else None,
+            "model": r.get("model"),
+            "preview": str(r.get("prompt_preview") or r.get("response_preview") or "")[:60],
+        }
+
+    # 阶段瀑布的汇总：首字（排队+prefill）与生成两段各自的分位数
+    def stage_block(i: int) -> dict[str, Any]:
+        return block(sorted(x[i] for x in stages), "s")
+
+    return {
+        "n": len(window),
+        "ok_total": len(ok),
+        "window": len(window),
+        "skipped": skipped,
+        "duration": block(durs, "s"),
+        "ttft": block(ttfts, "s"),
+        "speed": block(speeds, "tok/s"),
+        "stage_first": stage_block(0),
+        "stage_gen": stage_block(1),
+        "stages": stages,
+        "slowest": [slim(r) for r in slowest],
+        "fastest": [slim(r) for r in fastest],
+    }
 
 
 def token_stats(days: int = 14) -> dict[str, Any]:
@@ -571,6 +713,12 @@ def api_tokens(days: int = Query(14, ge=7, le=60)):
     return token_stats(days)
 
 
+@app.get("/api/latency")
+def api_latency(n: int = Query(200, ge=20, le=2000)):
+    """最近 n 条成功请求的延迟分位数（P50/P90/P95/P99）与阶段瀑布数据"""
+    return latency_stats(n)
+
+
 @app.get("/api/logs")
 def api_logs(name: str = "llama", lines: int = Query(120, ge=10, le=2000)):
     if name == "llama":
@@ -687,7 +835,7 @@ def api_config(payload: dict):
         plog(f"[配置] 保存被拒（超显存安全线）：{msg}", "warning")
         raise HTTPException(400, msg)
     write_conf(cfg)
-    sync_gateway_limits(cfg)   # 让网关的 max_input_tokens 跟随新配置，避免上下文口径不一致
+    gw_changed = sync_gateway_limits(cfg)   # 让网关的 max_input_tokens 跟随新配置，避免上下文口径不一致
     plog(f"[配置] 已保存：{cfg['PARALLEL']} 槽 × {cfg['CTX_PER_SLOT']}（总 {int(cfg['PARALLEL']) * int(cfg['CTX_PER_SLOT'])}）"
          f"，KV={cfg['KV_TYPE']}，engram={cfg['ENGRAM']}，MTP={cfg['MTP']}，思考={cfg['REASONING']}/{cfg['REASONING_EFFORT']}"
          f"，预算={cfg['REASONING_BUDGET']}，最大输出={cfg['MAX_OUTPUT']}，估算 {est['total_gib']} GiB")
@@ -697,6 +845,22 @@ def api_config(payload: dict):
         result["restarted"] = await_state("qwen4-llama.service", "active", 10.0)
         plog(f"[配置] 已重启 qwen4-llama.service（状态轮询 {'通过' if result['restarted'] else '超时'}）",
              "info" if result["restarted"] else "warning")
+        # max_input_tokens 是网关启动时读进内存的，改完 config.yaml 不重启网关不会生效，
+        # 否则面板把上下文调小后网关仍按旧值放行大请求，客户端会收到 ContextWindowExceeded。
+        if gw_changed:
+            run(["systemctl", "--user", "restart", "qwen4-gateway.service"], timeout=25)
+            result["gw_restarted"] = await_state("qwen4-gateway.service", "active", 10.0)
+            plog(f"[配置] 已重启 qwen4-gateway.service 以应用新的 max_input_tokens"
+                 f"（状态轮询 {'通过' if result['gw_restarted'] else '超时'}）",
+                 "info" if result["gw_restarted"] else "warning")
+        else:
+            result["gw_restarted"] = None
+            plog("[配置] 网关 max_input_tokens 无变化，跳过网关重启（不影响模型服务）")
+    else:
+        # 只存盘不应用：把"需要重启网关才生效"这件事明确告诉调用方，避免用户以为已生效
+        result["gw_restarted"] = None
+        if gw_changed:
+            plog("[配置] 已写入新的 max_input_tokens 但未应用（apply=false）；需重启网关才生效", "warning")
     return result
 
 

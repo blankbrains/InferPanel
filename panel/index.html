@@ -176,6 +176,32 @@ tr.clickable:hover td{background:var(--row-hover)}
 .detail-sec{font-size:12px;color:var(--muted);margin:14px 0 6px;font-weight:600;letter-spacing:.2px}
 .preview-box{background:var(--code-bg);border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:12.5px;color:var(--code-txt);white-space:pre-wrap;word-break:break-word;max-height:150px;overflow:auto;line-height:1.6}
 .jsonbox{background:var(--code-bg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:11.5px;color:var(--code-txt2);white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;font-family:Consolas,Menlo,monospace;margin:0}
+/* 请求链路瀑布（详情弹窗）：一条请求拆成 排队+prefill / 逐字生成 两段 */
+.wf{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:12px 14px 10px}
+.wf-bar{display:flex;height:26px;border-radius:7px;overflow:hidden;background:var(--bar-bg)}
+.wf-seg{height:100%;min-width:2px;transition:width .35s ease}
+.wf-seg.f{background:var(--blue)} .wf-seg.g{background:var(--green)} .wf-seg.e{background:var(--red)}
+.wf-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:9px;font-size:12px;color:var(--muted)}
+.wf-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.wf-legend b{color:var(--txt);font-weight:500;font-variant-numeric:tabular-nums}
+.wf-note{font-size:11.5px;color:var(--dim);margin-top:8px;line-height:1.6}
+/* 延迟分位数看板 */
+.lat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.lat-card{background:var(--card2);border:1px solid var(--line);border-radius:11px;padding:11px 13px}
+.lat-card .lt{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;align-items:baseline}
+.lat-card .lt b{color:var(--txt);font-size:12.5px;font-weight:600}
+.lat-card .lv{font-size:21px;font-weight:600;margin-top:5px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
+.lat-card .lv small{font-size:11.5px;color:var(--muted);font-weight:400;margin-left:3px}
+.lat-row{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+.lat-cell{flex:1;min-width:52px;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:4px 6px;text-align:center}
+.lat-cell .k{font-size:10.5px;color:var(--dim)}
+.lat-cell .v{font-size:13px;color:var(--txt);font-variant-numeric:tabular-nums;font-weight:500}
+.lat-cell.hi{border-color:var(--amber)} .lat-cell.hi .v{color:var(--amber)}
+.lat-cell.top{border-color:var(--red)} .lat-cell.top .v{color:var(--red)}
+.lat-hist{margin-top:9px}
+.lat-hist canvas{height:56px}
+@media (max-width:1080px){.lat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.lat-grid{grid-template-columns:1fr}}
 details{margin-top:12px}
 details summary{cursor:pointer;color:var(--muted);font-size:12px}
 /* token page */
@@ -444,6 +470,28 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
         </div>
       </div>
 
+      <div class="card mt">
+        <h3>延迟分位数 <span class="sub" id="latSub">最近 200 条成功请求 · P50 / P90 / P95 / P99</span>
+          <select id="latN" style="width:auto;margin-left:auto">
+            <option value="50">最近 50 条</option>
+            <option value="200" selected>最近 200 条</option>
+            <option value="500">最近 500 条</option>
+            <option value="2000">最近 2000 条</option>
+          </select>
+          <label style="font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center"><input type="checkbox" id="latAuto" checked/> 自动刷新</label>
+          <button class="btn sm" id="btnLatRefresh" style="margin-left:8px">刷新</button>
+        </h3>
+        <div class="lat-grid" id="latGrid"><div class="empty" style="grid-column:1/-1">加载中…</div></div>
+        <div class="lat-hist"><canvas id="latHist" height="56"></canvas></div>
+        <div style="overflow-x:auto;margin-top:10px">
+          <table>
+            <thead><tr><th>最慢请求</th><th class="num">耗时</th><th class="num">TTFT</th><th class="num">输出</th><th class="num">速度</th><th>内容预览</th></tr></thead>
+            <tbody id="latSlow"><tr><td colspan="6" class="empty">暂无数据</td></tr></tbody>
+          </table>
+        </div>
+        <div class="help-tip" id="latNote">—</div>
+      </div>
+
       <div class="tok-charts" style="grid-template-columns:minmax(0,1fr) minmax(0,1.55fr)">
         <div class="card" style="margin:0">
           <h3>今日 Token 组成</h3>
@@ -707,6 +755,7 @@ function redrawChartsForTheme(){
     }
   }catch(e){}
   try{ if(_vramEst) renderVramStack(_vramEst); }catch(e){}
+  try{ if(LAT && LAT.data) drawLatHist(LAT.data.stages || []); }catch(e){}
 }
 
 function applyTheme(t, save=true){
@@ -771,6 +820,7 @@ document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click", ()
   if(tab==="logs") loadLogs();
   // 从隐藏切到可见后，canvas 才有真实宽度，需要重绘
   if(tab==="config" && _vramEst) renderVramStack(_vramEst);
+  if(tab==="tokens" && LAT && LAT.data) drawLatHist(LAT.data.stages || []);
 }));
 
 // ---------- service controls ----------
@@ -1048,6 +1098,54 @@ let reqSearchTimer = null;
 $("#reqSearch").addEventListener("input", ()=>{ clearTimeout(reqSearchTimer); reqSearchTimer=setTimeout(()=>{ REQ.q=$("#reqSearch").value.trim(); REQ.page=1; loadRequestsFull(); }, 350); });
 $("#btnReqRefresh2").onclick = loadRequestsFull;
 
+// ---------- 请求链路瀑布 ----------
+// 把一条请求的总耗时拆成两段：
+//   首字（排队等待 + prefill）= TTFT；生成（逐 token 输出 + 回传）= 总耗时 - TTFT
+// 只有成功、有 duration_s、且采集到 ttft_s 的记录才画得出；其余给出明确原因而不是空图
+function waterfallHTML(r){
+  if(!r) return "";
+  const dur = Number(r.duration_s||0);
+  const err = r.status === "error";
+  let first = null;
+  if(r.ttft_s != null && !isNaN(Number(r.ttft_s))) first = Number(r.ttft_s);
+  let note = "", segs = "";
+  if(err){
+    note = "请求失败，不计入耗时统计；失败原因见下方错误信息。";
+  }else if(!(dur > 0)){
+    note = "该记录没有耗时数据（duration_s 缺失或为 0）。";
+  }else if(first == null){
+    note = "旧记录未采集 TTFT（首字延迟），无法拆分阶段；新请求会自动带上。";
+  }else{
+    if(first > dur) first = dur;                    // 采集偏差钳制，避免负数段
+    const gen = Math.max(0, dur - first);
+    const pf = dur > 0 ? (first/dur*100) : 0, pg = dur > 0 ? (gen/dur*100) : 0;
+    const prompt = Number(r.prompt_tokens||0), comp = Number(r.completion_tokens||0);
+    const preTps = first > 0 ? (prompt/first).toFixed(0) : "—";
+    const genTps = gen > 0 && comp > 0 ? (comp/gen).toFixed(1) : "—";
+    const cacheHit = r.cached_tokens != null && prompt > 0 ? Number(r.cached_tokens)/prompt : null;
+    segs = `<div class="wf-bar">`
+      + `<div class="wf-seg f" style="width:${pf.toFixed(2)}%" title="首字 ${fmtDur(first)}"></div>`
+      + `<div class="wf-seg g" style="width:${pg.toFixed(2)}%" title="生成 ${fmtDur(gen)}"></div>`
+      + `</div>`;
+    note = `首字阶段含网关排队 + prefill（提示词 ${fmtInt(prompt)} tokens`
+      + (cacheHit != null && cacheHit > 0 ? `，其中缓存命中 ${pctStr(cacheHit)}` : "")
+      + `，约 ${preTps} tok/s）；生成阶段为逐 token 输出`
+      + (comp > 0 ? `（${fmtInt(comp)} tokens，约 ${genTps} tok/s）` : "") + `。`;
+    if(r.stream === false && gen <= 0) note += " 非流式请求：整段耗时都算在首字之前，没有可拆的逐字阶段。";
+    if(gen > 0 && comp > 0 && first > 0 && (comp/gen) > Number((prompt/first)||0) * 1.5){
+      note += ` 生成速度明显快于 prefill，说明瓶颈在首字阶段（排队或长提示词）。`;
+    }
+  }
+  return `<div class="detail-sec">请求链路瀑布 <span style="color:var(--dim);font-weight:400">（按耗时比例）</span></div>`
+    + `<div class="wf">` + (segs || `<div class="wf-bar"><div class="wf-seg e" style="width:100%" title="无阶段数据"></div></div>`)
+    + (segs ? `<div class="wf-legend">`
+        + `<span><i style="background:var(--blue)"></i>首字（排队 + prefill）<b>${fmtDur(first)}</b> · ${pctStr(dur>0?first/dur:0)}</span>`
+        + `<span><i style="background:var(--green)"></i>生成（逐 token）<b>${fmtDur(Math.max(0,dur-first))}</b> · ${pctStr(dur>0?Math.max(0,dur-first)/dur:0)}</span>`
+        + `<span style="margin-left:auto;color:var(--dim)">总耗时 <b>${fmtDur(dur)}</b></span>`
+        + `</div>` : "")
+    + `<div class="wf-note">${esc(note)}</div></div>`;
+}
+
 // ---------- detail modal ----------
 function openDetail(r){
   if(!r) return;
@@ -1076,7 +1174,8 @@ function openDetail(r){
     ["客户端", r.client || "—"],
     ["错误", r.error ? "有（见下）" : "无"],
   ];
-  let body = `<div class="detail-grid">` + rows.map(([k,v])=>`<div class="detail-item"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("") + `</div>`;
+  let body = waterfallHTML(r)
+    + `<div class="detail-grid">` + rows.map(([k,v])=>`<div class="detail-item"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("") + `</div>`;
   if(r.error) body += `<div class="detail-sec">错误信息</div><div class="preview-box" style="color:var(--err-txt)">${esc(r.error)}</div>`;
   if(r.prompt_preview) body += `<div class="detail-sec">输入预览（最后一条消息，截断）</div><div class="preview-box">${esc(r.prompt_preview)}</div>`;
   if(r.reasoning_preview) body += `<div class="detail-sec">思考内容预览（截断）</div><div class="preview-box" style="color:var(--code-txt2)">${esc(r.reasoning_preview)}</div>`;
@@ -1247,6 +1346,139 @@ async function loadTokens(){
 $("#tkTop").addEventListener("click", e=>{ const tr=e.target.closest("tr[data-i]"); if(tr) openDetail(RQ.top[+tr.dataset.i]); });
 $("#btnTokRefresh").onclick = loadTokens;
 $("#tokDays").onchange = loadTokens;
+
+// ---------- 延迟分位数看板 ----------
+// 只看成功请求：失败请求的 duration 是"多久报错"，混进来会把 P99 拉成噪声
+let LAT = { data:null, n:200 };
+
+function latCell(k, v, cls){
+  return `<div class="lat-cell ${cls||""}"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`;
+}
+function latBlock(title, unit, b, opts={}){
+  if(!b || !b.n){
+    return `<div class="lat-card"><div class="lt"><b>${esc(title)}</b><span>暂无数据</span></div>`
+      + `<div class="lv" style="color:var(--dim);font-size:15px">—</div>`
+      + `<div class="lat-note" style="font-size:11.5px;color:var(--dim);margin-top:8px">${esc(opts.empty||"窗口内没有可统计的样本")}</div></div>`;
+  }
+  const fmt = v => (v==null ? "—" : (unit==="tok/s" ? v.toFixed(1) : v.toFixed(2)));
+  // P95/P99 相对中位数的放大倍数：越大说明长尾越陡
+  const tail = (b.p95!=null && b.p50) ? (b.p95/b.p50) : null;
+  const tailTxt = tail==null ? "" : (tail>=3 ? `长尾陡（P95 是中位数的 ${tail.toFixed(1)} 倍）`
+    : tail>=1.8 ? `长尾偏长（P95 是中位数的 ${tail.toFixed(1)} 倍）` : `分布集中（P95 是中位数的 ${tail.toFixed(1)} 倍）`);
+  return `<div class="lat-card">
+    <div class="lt"><b>${esc(title)}</b><span>${fmtInt(b.n)} 样本 · ${esc(unit)}</span></div>
+    <div class="lv">${fmt(b.p50)}<small>${esc(unit)} · P50 中位</small></div>
+    <div class="lat-row">
+      ${latCell("P90", fmt(b.p90))}
+      ${latCell("P95", fmt(b.p95), tail!=null && tail>=3 ? "hi" : "")}
+      ${latCell("P99", fmt(b.p99), tail!=null && tail>=3 ? "top" : "")}
+    </div>
+    <div class="lat-row" style="margin-top:6px">
+      ${latCell("最快", fmt(b.min))}
+      ${latCell("平均", fmt(b.avg))}
+      ${latCell("最慢", fmt(b.max))}
+    </div>
+    ${tailTxt ? `<div style="font-size:11.5px;color:var(--dim);margin-top:7px">${esc(tailTxt)}</div>` : ""}
+  </div>`;
+}
+
+// 耗时分布直方图：把窗口内每条请求按耗时分桶，标出 P50 / P95 / P99 三条竖线
+function drawLatHist(stages){
+  const cv = $("#latHist"); if(!cv) return;
+  const dpr = window.devicePixelRatio||1;
+  const W = Math.max(280, cv.clientWidth||600), H = 56;
+  cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  const C = themeColors();
+  if(!stages || !stages.length){
+    ctx.fillStyle=C.muted; ctx.font="11px sans-serif"; ctx.textAlign="center";
+    ctx.fillText("窗口内暂无可统计的请求", W/2, H/2+4); return;
+  }
+  const vals = stages.map(s=>s[0]+s[1]).sort((a,b)=>a-b);
+  const max = vals[vals.length-1] || 1;
+  const BINS = 40, bw = max/BINS || 1;
+  const bins = new Array(BINS).fill(0);
+  vals.forEach(v=>{ bins[Math.min(BINS-1, Math.floor(v/bw))]++; });
+  const peak = Math.max(...bins) || 1;
+  const pl=6, pr=6, ih=H-16, iw=W-pl-pr;
+  const xOf = v => pl + iw*(v/max);
+  bins.forEach((c,i)=>{
+    if(!c) return;
+    const x = pl + iw*i/BINS, w = iw/BINS;
+    const h = ih*(c/peak);
+    // 超过 P95 的桶标红，一眼看出长尾落在哪个区间
+    ctx.fillStyle = (i+1)*bw > (vals[Math.floor(vals.length*0.95)]||max) ? C.err : C.util;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(x+0.5, H-12-h, Math.max(1,w-1), h);
+    ctx.globalAlpha = 1;
+  });
+  const mark = (v, label, color) => {
+    if(v==null) return;
+    const x = xOf(v);
+    ctx.strokeStyle=color; ctx.lineWidth=1; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(x,2); ctx.lineTo(x,H-12); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle=color; ctx.font="10px sans-serif";
+    ctx.textAlign = x > W*0.8 ? "right" : "left";
+    ctx.fillText(label, x > W*0.8 ? x-3 : x+3, 10);
+  };
+  const q = p => vals[Math.min(vals.length-1, Math.floor(vals.length*p))];
+  mark(q(0.5), "P50 "+q(0.5).toFixed(1)+"s", C.axis);
+  mark(q(0.95), "P95 "+q(0.95).toFixed(1)+"s", C.warn);
+  mark(q(0.99), "P99 "+q(0.99).toFixed(1)+"s", C.err);
+  ctx.fillStyle=C.axis; ctx.font="10px sans-serif"; ctx.textAlign="left";
+  ctx.fillText("0s", pl, H-2);
+  ctx.textAlign="right"; ctx.fillText(max.toFixed(1)+"s", W-pr, H-2);
+}
+
+async function loadLatency(){
+  try{
+    const n = Number($("#latN").value) || 200;
+    const r = await fetch("/api/latency?n="+n); const j = await r.json();
+    LAT.data = j; LAT.n = n;
+    const g = $("#latGrid");
+    if(!j || !j.n){
+      g.innerHTML = `<div class="empty" style="grid-column:1/-1">窗口内暂无成功请求（失败请求不计入延迟统计）</div>`;
+      drawLatHist([]);
+      $("#latSlow").innerHTML = '<tr><td colspan="6" class="empty">暂无数据</td></tr>';
+      $("#latNote").textContent = "统计口径：requests.jsonl 中 status=ok 的记录；TTFT 来自网关回调的 completion_start_time。";
+      return;
+    }
+    const D=j.duration, T=j.ttft, S=j.speed, F=j.stage_first, G=j.stage_gen;
+    g.innerHTML =
+        latBlock("总耗时 duration", "s", D, {empty:"窗口内成功请求都没有耗时记录"})
+      + latBlock("首字延迟 TTFT", "s", T, {empty:"窗口内请求未采集 TTFT（旧记录）"})
+      + latBlock("生成速度", "tok/s", S, {empty:"窗口内没有带输出 token 的请求"})
+      + latBlock("阶段① 首字（排队+prefill）", "s", F, {empty:"无法拆分阶段：缺 TTFT 或全部为非流式"})
+      + latBlock("阶段② 生成（逐 token）", "s", G, {empty:"无非流式之外的可拆阶段"})
+      + `<div class="lat-card"><div class="lt"><b>样本口径</b><span>最近 ${fmtInt(j.n)} 条</span></div>
+         <div class="lv" style="font-size:16px">${fmtInt(j.ok_total)}<small>条成功请求可选</small></div>
+         <div style="font-size:11.5px;color:var(--dim);margin-top:7px;line-height:1.7">
+           窗口取最近 ${fmtInt(j.n)} 条成功请求${j.skipped?`；其中 ${fmtInt(j.skipped)} 条无耗时已跳过`:""}。<br/>
+           失败请求不计入（其耗时是"多久报错"，混入会污染分位数）。<br/>
+           分位数用线性插值，与 numpy.percentile 默认口径一致。
+         </div></div>`;
+    drawLatHist(j.stages || []);
+    const slow = j.slowest || [];
+    const sb = $("#latSlow");
+    if(!slow.length){ sb.innerHTML = '<tr><td colspan="6" class="empty">暂无数据</td></tr>'; }
+    else{
+      sb.innerHTML = slow.map((s,i)=>`<tr>
+        <td>${hhmmss(s.ts)}</td>
+        <td class="num">${s.duration_s!=null?s.duration_s.toFixed(2)+"s":"—"}</td>
+        <td class="num">${s.ttft_s!=null?s.ttft_s.toFixed(2)+"s":"—"}</td>
+        <td class="num">${fmtInt(s.completion_tokens)}</td>
+        <td class="num">${s.speed!=null?s.speed.toFixed(1):"—"}</td>
+        <td style="color:var(--muted);max-width:340px;overflow:hidden;text-overflow:ellipsis">${esc(s.preview||"—")}</td>
+      </tr>`).join("");
+    }
+    $("#latSub").textContent = `最近 ${fmtInt(j.n)} 条成功请求 · P50 / P90 / P95 / P99`;
+    $("#latNote").textContent = `口径：仅 status=ok 的记录；TTFT 取自网关回调 completion_start_time；`
+      + `阶段① = TTFT（网关排队 + prefill），阶段② = 总耗时 − TTFT（逐 token 生成）。`
+      + (j.stages && j.stages.length ? ` 可拆阶段的样本 ${fmtInt(j.stages.length)} 条。` : "");
+  }catch(e){ /* 静默：看板刷新失败不打扰操作 */ }
+}
+$("#btnLatRefresh").onclick = loadLatency;
+$("#latN").onchange = loadLatency;
 
 // ---------- config ----------
 function setSel(id, val){
@@ -1439,7 +1671,10 @@ $("#btnSaveCfg").onclick = async ()=>{
     const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...cfgPayload(), apply:true})});
     const j = await r.json();
     if(!r.ok) throw new Error(j.detail || "保存失败");
-    toast(`已保存：${j.config.PARALLEL} 槽 × ${ctxStr(Number(j.config.CTX_PER_SLOT))} · 思考 ${j.config.REASONING_EFFORT} · 估算 ${j.estimate.total_gib} GiB，服务重启中`, "ok");
+    let msg = `已保存：${j.config.PARALLEL} 槽 × ${ctxStr(Number(j.config.CTX_PER_SLOT))} · 思考 ${j.config.REASONING_EFFORT} · 估算 ${j.estimate.total_gib} GiB，服务重启中`;
+    if(j.gw_restarted === true) msg += "；网关已重启以应用新的 max_input_tokens";
+    else if(j.gw_restarted === false) msg += "；⚠ 网关重启未达预期，请手动重启网关";
+    toast(msg, j.gw_restarted === false ? "err" : "ok");
     setTab("monitor");
     setTimeout(pollLive, 1500);
   }catch(e){ toast(e.message, "err"); }
@@ -1480,9 +1715,9 @@ pollLive(); loadRequests();
 setInterval(pollLive, 2000);
 setInterval(()=>{ if(state.tab==="monitor") loadRequests(); }, 5000);
 setInterval(()=>{ if(state.tab==="logs" && $("#logAuto").checked) loadLogs(); }, 2500);
-setInterval(()=>{ if(state.tab==="tokens") loadTokens(); }, 15000);
+setInterval(()=>{ if(state.tab==="tokens"){ loadTokens(); if($("#latAuto").checked) loadLatency(); } }, 15000);
 let rsTimer = null;
-window.addEventListener("resize", ()=>{ drawChart(); clearTimeout(rsTimer); rsTimer = setTimeout(()=>{ if(state.tab==="tokens") loadTokens(); }, 250); });
+window.addEventListener("resize", ()=>{ drawChart(); clearTimeout(rsTimer); rsTimer = setTimeout(()=>{ if(state.tab==="tokens"){ loadTokens(); loadLatency(); } }, 250); });
 </script>
 </body>
 </html>
