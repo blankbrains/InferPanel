@@ -28,6 +28,64 @@ def _ts(x):
         return None
 
 
+def _to_epoch(x):
+    """把 datetime / float / int / ISO 字符串统一成 Unix 秒；取不到返回 None。"""
+    if x is None:
+        return None
+    if isinstance(x, (int, float)):
+        v = float(x)
+        # 毫秒时间戳（13 位）兜底转换，避免算出几万年的耗时
+        return v / 1000.0 if v > 1e11 else v
+    try:
+        return float(x.timestamp())
+    except Exception:
+        pass
+    try:
+        from datetime import datetime as _dt
+        s = str(x).replace("Z", "+00:00")
+        return _dt.fromisoformat(s).timestamp()
+    except Exception:
+        return None
+
+
+def _pick_ttft(kwargs, slo, st, et):
+    """取首字延迟（TTFT，秒）= 首个 token 到达时刻 - 请求开始时刻。
+
+    litellm 把 completion_start_time 放在多个位置，且各版本/各协议不一致：
+      - kwargs["completion_start_time"]：由 update_environment_variables 在**调用开始时**
+        快照进 model_call_details，那时还是 None（实测 6000+ 条记录全为 null 的原因）
+      - kwargs["standard_logging_object"]["completion_start_time"]：SLO 里可能带
+      - kwargs 上的 logging_obj / litellm_logging_obj 属性：最可靠的实时来源
+    所以按可靠性从高到低逐个兜底；全部取不到才返回 None（面板会显示"旧记录未采集 TTFT"）。
+    """
+    cands = []
+    # 1) logging_obj 上的实时属性（最可靠）
+    for obj_key in ("litellm_logging_obj", "logging_obj"):
+        obj = kwargs.get(obj_key)
+        if obj is not None:
+            cands.append(getattr(obj, "completion_start_time", None))
+    # 2) SLO 里的字段
+    if isinstance(slo, dict):
+        cands.append(slo.get("completion_start_time"))
+        cands.append(slo.get("first_token_time"))
+    # 3) kwargs 顶层（多数情况是 None，但非流式/某些版本会有值）
+    cands.append(kwargs.get("completion_start_time"))
+    cands.append(kwargs.get("first_token_time"))
+
+    for c in cands:
+        cts = _to_epoch(c)
+        if not cts:
+            continue
+        if st and cts < st:
+            continue          # 时钟偏差 / fallback 复用了上一 attempt 的时间戳，丢弃
+        if et and cts > et + 1:
+            continue          # 明显异常（晚于结束时间 1 秒以上），丢弃
+        val = round(cts - st, 3) if st else None
+        if val is not None and val >= 0:
+            return val
+    return None
+
+
 # 主流客户端（GPT 风格）的推理强度 → Qwen4 模板支持的档位（low/high/xhigh/off）
 _EFFORT_MAP = {"none": "off", "minimal": "low", "medium": "high", "max": "xhigh"}
 
@@ -173,15 +231,7 @@ class Qwen4RequestLogger(CustomLogger):
         reasoning_tokens = _detail("completion_tokens_details", "reasoning_tokens")
         st, et = _ts(start_time), _ts(end_time)
         dur = round(et - st, 3) if (st and et) else None
-        ttft = None
-        try:
-            cst = slo.get("completion_start_time")
-            if cst is not None:
-                cts = _ts(cst) if not isinstance(cst, (int, float)) else float(cst)
-                if cts and st:
-                    ttft = round(cts - st, 3)
-        except Exception:
-            pass
+        ttft = _pick_ttft(kwargs, slo, st, et)
         model = kwargs.get("model") or slo.get("model")
         opt = kwargs.get("optional_params") if isinstance(kwargs.get("optional_params"), dict) else {}
         lit = kwargs.get("litellm_params") if isinstance(kwargs.get("litellm_params"), dict) else {}
