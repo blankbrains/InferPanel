@@ -303,17 +303,18 @@ LITELLM_CONF = BASE / "litellm/config.yaml"
 
 
 def sync_gateway_limits(cfg: dict[str, str]) -> bool:
-    """把网关 config.yaml 的 max_input_tokens 同步为当前配置的总上下文。
-    避免面板调小上下文后，网关仍宣称 1M，客户端发大请求被拒（ContextWindowExceeded）。
-    返回 True 表示确实改写了文件（调用方据此决定要不要重启网关）。"""
+    """把网关 config.yaml 的 max_input_tokens 同步为**单槽**上下文（CTX_PER_SLOT）。
+    注意：不能用 CTX_PER_SLOT × PARALLEL（总上下文）——单个请求最多只能落在 1 个槽里，
+    网关若按总上下文放行，512K~总上下文之间的请求会被 llama-server 拒绝
+    （ContextWindowExceededError）。返回 True 表示确实改写了文件（调用方据此决定要不要重启网关）。"""
     try:
-        total = int(cfg["CTX_PER_SLOT"]) * int(cfg["PARALLEL"])
+        per_slot = int(cfg["CTX_PER_SLOT"])
         txt = LITELLM_CONF.read_text(encoding="utf-8")
-        new = re.sub(r"max_input_tokens:\s*\d+", f"max_input_tokens: {total}", txt)
+        new = re.sub(r"max_input_tokens:\s*\d+", f"max_input_tokens: {per_slot}", txt)
         if new == txt:
             return False
         LITELLM_CONF.write_text(new, encoding="utf-8")
-        plog(f"[网关] max_input_tokens 已同步为 {total}（当前总上下文）")
+        plog(f"[网关] max_input_tokens 已同步为 {per_slot}（单槽上下文，单请求上限）")
         return True
     except Exception as e:  # noqa
         plog(f"[网关] 同步 max_input_tokens 失败（不影响模型服务）：{e}", "warning")

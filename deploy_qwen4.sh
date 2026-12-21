@@ -272,7 +272,7 @@ model_list:
       api_base: http://127.0.0.1:$PORT_LLAMA/v1
       api_key: os.environ/LLAMA_INTERNAL_KEY
     model_info: &qwen_info
-      max_input_tokens: 1048576     # 原生 1M 上下文（对标 DeepSeek V4 Flash / GPT-6.3 Astra）
+      max_input_tokens: 524288     # 单槽 512K（单请求上限；面板保存配置时会按 CTX_PER_SLOT 自动同步）
       max_output_tokens: 262144     # 思考模式最大输出 256K（非思考 128K）
       supports_vision: true
       supports_function_calling: true
@@ -283,7 +283,7 @@ model_list:
       api_base: http://127.0.0.1:$PORT_LLAMA/v1
       api_key: os.environ/LLAMA_INTERNAL_KEY
     model_info: &claude_info
-      max_input_tokens: 1048576
+      max_input_tokens: 524288
       max_output_tokens: 131072
       supports_vision: true
       supports_function_calling: true
