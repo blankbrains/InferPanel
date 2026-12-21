@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, time
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -329,26 +330,32 @@ def profile_runtime() -> dict[str, Any]:
 
 # ---------------------------------------------------------------- requests
 _req_cache: dict[str, Any] = {"key": None, "rows": []}
+_req_lock = threading.Lock()
 
 
 def load_requests() -> list[dict[str, Any]]:
-    """读取 requests.jsonl 全量（按 mtime+size 缓存，避免每次轮询重复解析）；按时间升序返回"""
+    """读取 requests.jsonl 全量（按 mtime+size 缓存，避免每次轮询重复解析）；按时间升序返回。
+    加锁避免多标签页并发轮询时重复解析同一文件；
+    key 含 st_ino，日志轮转/重建（inode 变化）时强制重读。"""
     try:
         st = REQ_LOG.stat()
     except Exception:
         return []
-    key = (st.st_mtime_ns, st.st_size)
+    key = (st.st_ino, st.st_mtime_ns, st.st_size)
     if _req_cache.get("key") == key:
         return _req_cache["rows"]
-    rows: list[dict[str, Any]] = []
-    for ln in tail_file(REQ_LOG, 200000, 64_000_000):
-        try:
-            r = json.loads(ln)
-        except Exception:
-            continue
-        if isinstance(r, dict):
-            rows.append(r)
-    _req_cache.update({"key": key, "rows": rows})
+    with _req_lock:
+        if _req_cache.get("key") == key:   # double-check：等锁期间别的请求可能已刷新
+            return _req_cache["rows"]
+        rows: list[dict[str, Any]] = []
+        for ln in tail_file(REQ_LOG, 200000, 32_000_000):
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if isinstance(r, dict):
+                rows.append(r)
+        _req_cache.update({"key": key, "rows": rows})
     return rows
 
 

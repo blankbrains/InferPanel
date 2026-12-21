@@ -279,11 +279,16 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
       </div>
 
       <div class="card mt">
-        <h3>实时曲线 <span class="sub">最近 5 分钟 · 每 2 秒采样</span>
+        <h3>实时曲线 <span class="sub" id="chartWinSub">最近 5 分钟 · 每 2 秒采样</span>
           <span class="legend" style="margin-left:auto">
             <span><i style="background:var(--green)"></i>GPU 利用率 %</span>
             <span><i style="background:var(--blue)"></i>显存 %</span>
             <span><i style="background:var(--purple)"></i>解码 tok/s</span>
+          </span>
+          <span class="btns" style="margin-left:10px">
+            <button class="btn sm win-btn primary" data-win="300">5 分钟</button>
+            <button class="btn sm win-btn" data-win="900">15 分钟</button>
+            <button class="btn sm win-btn" data-win="1800">30 分钟</button>
           </span>
         </h3>
         <canvas id="chart" height="220"></canvas>
@@ -372,6 +377,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
             <div class="lab"><span>今日总 Token</span><span>提示 + 输出</span></div>
             <div class="val" id="tkTodayTotal">—</div>
             <div class="sub" id="tkTodayDelta">—</div>
+            <div class="sub" id="tkTodayBaseline" style="color:var(--dim)">—</div>
           </div>
           <div class="card metric" style="background:var(--card2)">
             <div class="lab"><span>今日请求</span><span>次</span></div>
@@ -877,7 +883,22 @@ async function pollLive(){
   }
 }
 
+// 实时曲线时间窗切换（5 / 15 / 30 分钟）
+document.querySelectorAll(".win-btn").forEach(b=>b.addEventListener("click", ()=>{
+  chartWindowSec = Number(b.dataset.win);
+  document.querySelectorAll(".win-btn").forEach(x=>x.classList.toggle("primary", x===b));
+  $("#chartWinSub").textContent = "最近 " + chartWindowText() + " · 每 2 秒采样";
+  drawChart();
+}));
+
 // ---------- chart ----------
+// 实时曲线时间窗（秒）：150 个采样点 × 2 秒 = 5 分钟；可切换窗口
+const CHART_WINDOWS = [300, 900, 1800];
+let chartWindowSec = 300;
+function chartWindowText(){
+  const m = chartWindowSec/60;
+  return m >= 60 ? (m/60).toFixed(0) + " 小时" : m.toFixed(0) + " 分钟";
+}
 function drawChart(){
   const cv = $("#chart"); const dpr = window.devicePixelRatio||1;
   const W = cv.clientWidth, H = 220;
@@ -889,9 +910,13 @@ function drawChart(){
   // grid
   ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.font="11px sans-serif"; ctx.fillStyle=C.axis;
   for(let i=0;i<=4;i++){ const y=pt+ih*i/4; ctx.beginPath(); ctx.moveTo(pl,y); ctx.lineTo(W-pr,y); ctx.stroke(); ctx.textAlign="right"; ctx.fillText((100-i*25)+"%", pl-6, y+3); }
-  const n = hist.t.length; if(n<2) return;
+  // 只取当前时间窗内的采样点
+  const cutoff = hist.t.length ? hist.t[hist.t.length-1] - chartWindowSec : 0;
+  let s = 0; while(s < hist.t.length && hist.t[s] < cutoff) s++;
+  const t = hist.t.slice(s), util = hist.util.slice(s), vram = hist.vram.slice(s), tps = hist.tps.slice(s);
+  const n = t.length; if(n<2) return;
   // y right for tps
-  const maxTps = Math.max(10, ...hist.tps)*1.15;
+  const maxTps = Math.max(10, ...tps)*1.15;
   for(let i=0;i<=2;i++){ const v = maxTps*(2-i)/2; ctx.textAlign="left"; ctx.fillStyle=C.axis2; ctx.fillText(v.toFixed(0), W-pr+6, pt+ih*i/2+3); }
   const x = i => pl + iw*i/(n-1);
   const line = (arr, max, color, fill)=>{
@@ -904,12 +929,22 @@ function drawChart(){
       ctx.fillStyle=g; ctx.fill();
     }
   };
-  line(hist.tps, maxTps, C.tps, null);
-  line(hist.util, 100, C.util, THEME==="light" ? "rgba(31,136,61,.10)" : "rgba(63,185,80,.10)");
-  line(hist.vram, 100, C.vram, THEME==="light" ? "rgba(26,111,212,.12)" : "rgba(88,166,255,.12)");
+  line(tps, maxTps, C.tps, null);
+  line(util, 100, C.util, THEME==="light" ? "rgba(31,136,61,.10)" : "rgba(63,185,80,.10)");
+  line(vram, 100, C.vram, THEME==="light" ? "rgba(26,111,212,.12)" : "rgba(88,166,255,.12)");
+  // 曲线末端当前值标签（一眼看到最新读数，不用看指标卡）
+  // GPU 利用率 / 显存 用左轴（0~100%），解码速度用右轴（tok/s）
+  const tag = (val, max, color, text) => {
+    const y = pt+ih*(1-Math.min(1,val/max));
+    ctx.fillStyle=color; ctx.beginPath(); ctx.arc(x(n-1), y, 3, 0, Math.PI*2); ctx.fill();
+    ctx.font="600 11px sans-serif"; ctx.textAlign="left"; ctx.fillText(text, Math.min(x(n-1)+7, W-pr+4), y+3);
+  };
+  tag(util[n-1], 100, C.util, util[n-1].toFixed(0)+"%");
+  tag(vram[n-1], 100, C.vram, vram[n-1].toFixed(0)+"%");
+  tag(tps[n-1], maxTps, C.tps, tps[n-1].toFixed(0));
   // x labels
-  ctx.fillStyle=C.axis; ctx.textAlign="left"; ctx.fillText(hhmmss(hist.t[0]), pl, H-7);
-  ctx.textAlign="right"; ctx.fillText(hhmmss(hist.t[n-1]), W-pr, H-7);
+  ctx.fillStyle=C.axis; ctx.textAlign="left"; ctx.fillText(hhmmss(t[0]), pl, H-7);
+  ctx.textAlign="right"; ctx.fillText(hhmmss(t[n-1]), W-pr, H-7);
   ctx.textAlign="center"; ctx.fillText("tokens/s →", W-pr+22, pt-2>0?pt-2:10);
 }
 
@@ -1139,6 +1174,15 @@ async function loadTokens(){
       deltaTxt = `<span class="${cls}">较昨日 ${pct>=0?"+":""}${pct.toFixed(1)}%</span> · 昨日 ${toks(Y.total)}`;
     } else if(T.total > 0){ deltaTxt = `昨日 0 · 今日新增 ${toks(T.total)}`; }
     $("#tkTodayDelta").innerHTML = deltaTxt;
+    // 7 天基线：日均 / 中位数，判断今天是否异常偏高
+    const wk = (j.daily || []).filter(d=>d.date !== (j.daily[j.daily.length-1]||{}).date).map(d=>Number(d.total||0));
+    const tkBase = $("#tkTodayBaseline");
+    if(wk.length >= 3){
+      const avg = wk.reduce((a,b)=>a+b,0)/wk.length;
+      const sorted = [...wk].sort((a,b)=>a-b);
+      const med = sorted[Math.floor(sorted.length/2)];
+      tkBase.textContent = `7 天基线：日均 ${toks(Math.round(avg))} · 中位 ${toks(med)}`;
+    }else{ tkBase.textContent = "7 天基线：样本不足"; }
     $("#tkTodayReqs").textContent = fmtInt(T.requests);
     $("#tkTodayReqsSub").textContent = `成功 ${fmtInt(T.ok)} · 失败 ${fmtInt(T.errors)}` + (Y.requests ? ` · 昨日 ${fmtInt(Y.requests)}` : "");
     $("#tkAvg").textContent = fmtInt(Math.round(T.avg_total));
