@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 import json, logging, os, re, subprocess, time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
@@ -22,7 +23,12 @@ CONF = BASE / "serve.conf"
 PANEL_DIR = Path(__file__).resolve().parent
 ENV = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}")
 
-app = FastAPI(title="Qwen4 Console")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    plog(f"控制台后端启动（pid={os.getpid()}，监听 :3080）；面板操作记录开始写入本文件")
+    yield
+
+app = FastAPI(title="Qwen4 Console", lifespan=lifespan)
 
 # ---------------------------------------------------------------- panel 自身操作日志
 _logger = logging.getLogger("qwen4.panel")
@@ -290,6 +296,23 @@ def estimate(cfg: dict[str, str]) -> dict[str, Any]:
         "total_ctx": total_ctx,
         "mtp": mtp,
     }
+
+
+LITELLM_CONF = BASE / "litellm/config.yaml"
+
+
+def sync_gateway_limits(cfg: dict[str, str]) -> None:
+    """把网关 config.yaml 的 max_input_tokens 同步为当前配置的总上下文。
+    避免面板调小上下文后，网关仍宣称 1M，客户端发大请求被拒（ContextWindowExceeded）。"""
+    try:
+        total = int(cfg["CTX_PER_SLOT"]) * int(cfg["PARALLEL"])
+        txt = LITELLM_CONF.read_text(encoding="utf-8")
+        new = re.sub(r"max_input_tokens:\s*\d+", f"max_input_tokens: {total}", txt)
+        if new != txt:
+            LITELLM_CONF.write_text(new, encoding="utf-8")
+            plog(f"[网关] max_input_tokens 已同步为 {total}（当前总上下文）")
+    except Exception as e:  # noqa
+        plog(f"[网关] 同步 max_input_tokens 失败（不影响模型服务）：{e}", "warning")
 
 
 def profile_runtime() -> dict[str, Any]:
@@ -657,6 +680,7 @@ def api_config(payload: dict):
         plog(f"[配置] 保存被拒（超显存安全线）：{msg}", "warning")
         raise HTTPException(400, msg)
     write_conf(cfg)
+    sync_gateway_limits(cfg)   # 让网关的 max_input_tokens 跟随新配置，避免上下文口径不一致
     plog(f"[配置] 已保存：{cfg['PARALLEL']} 槽 × {cfg['CTX_PER_SLOT']}（总 {int(cfg['PARALLEL']) * int(cfg['CTX_PER_SLOT'])}）"
          f"，KV={cfg['KV_TYPE']}，engram={cfg['ENGRAM']}，MTP={cfg['MTP']}，思考={cfg['REASONING']}/{cfg['REASONING_EFFORT']}"
          f"，预算={cfg['REASONING_BUDGET']}，最大输出={cfg['MAX_OUTPUT']}，估算 {est['total_gib']} GiB")
@@ -673,8 +697,3 @@ def api_config(payload: dict):
 def api_get_config():
     cfg = read_conf()
     return {"config": cfg, "estimate": estimate(cfg), "profile": profile_runtime()}
-
-
-@app.on_event("startup")
-def _on_startup():
-    plog(f"控制台后端启动（pid={os.getpid()}，监听 :3080）；面板操作记录开始写入本文件")

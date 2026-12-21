@@ -222,9 +222,11 @@ build_args() {
   total=\$(( slots * per ))
   local kv=()
   case "\$KV_TYPE" in
+    f16) kv=(-ctk f16 -ctv f16) ;;
     q8_0) kv=(-ctk q8_0 -ctv q8_0) ;;
     q8_0+q4_0) kv=(-ctk q8_0 -ctv q4_0) ;;
     q4_0) kv=(-ctk q4_0 -ctv q4_0) ;;
+    *) kv=(-ctk q8_0 -ctv q8_0) ;;
   esac
   local eg=(); [ "\$ENGRAM" = "cpu" ] && eg=(-ot per_layer_token_embd=CPU)
   local mtp=(); [ "\$MTP" = "1" ] && [ -n "$SPEC_FLAGS" ] && mtp=($SPEC_FLAGS)
