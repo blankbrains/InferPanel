@@ -487,11 +487,55 @@ def _stage_of(r: dict[str, Any]) -> dict[str, Any]:
     return {"stage": None, "reason": "失败请求不计入分位数"}
 
 
-def latency_stats(n: int = 200) -> dict[str, Any]:
+def client_name(ua: Any) -> str:
+    """从 User-Agent 归一化出客户端短名，用于延迟看板按客户端分组。
+    UA 形如 "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0" 或 "claude-cli/1.0.22 (external)"，
+    取第一段的产品名（去掉版本号），大小写不敏感地归一到已知客户端；识别不了就原样截断。
+    空 / 缺失统一归为 "未知"（旧记录没采到 UA）。"""
+    s = str(ua or "").strip()
+    if not s:
+        return "未知"
+    first = s.split()[0]                      # 取第一段产品名
+    name = first.split("/")[0]                # 去掉版本号
+    low = name.lower()
+    alias = {
+        "workbuddy": "WorkBuddy",
+        "claude-cli": "Claude Code", "claude": "Claude Code", "claude-code": "Claude Code",
+        "cursor": "Cursor", "codebuddy": "CodeBuddy", "codex": "Codex",
+        "postmanruntime": "Postman", "postman": "Postman",
+        "python-requests": "Python 脚本", "python": "Python 脚本", "curl": "curl",
+        "openai": "OpenAI SDK", "litellm": "LiteLLM", "axios": "Axios", "node": "Node",
+        "postman": "Postman", "httpie": "HTTPie", "wget": "wget",
+    }
+    if low in alias:
+        return alias[low]
+    return name[:24]                          # 未知客户端：截断防超长
+
+
+def _client_of(r: dict[str, Any]) -> str:
+    return client_name(r.get("client"))
+
+
+def client_breakdown(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按客户端聚合请求数与成功数，供延迟看板的客户端下拉用（按请求数降序）。"""
+    agg: dict[str, dict[str, int]] = {}
+    for r in rows:
+        c = _client_of(r)
+        a = agg.setdefault(c, {"client": c, "requests": 0, "ok": 0})
+        a["requests"] += 1
+        if r.get("status") != "error":
+            a["ok"] += 1
+    return sorted(agg.values(), key=lambda x: -x["requests"])
+
+
+def latency_stats(n: int = 200, client: str = "") -> dict[str, Any]:
     """最近 n 条成功请求的耗时 / TTFT / 生成速度分位数（P50 / P90 / P95 / P99），
-    并给出各指标的极慢与最快样本，供延迟看板做"离群点排查"。"""
+    并给出各指标的极慢与最快样本，供延迟看板做"离群点排查"。
+    client 非空时只统计该客户端的请求（混合负载的 P95 没有意义，需分客户端看）。"""
     rows = load_requests()
     ok = [r for r in rows if r.get("status") != "error"]
+    if client and client != "all":
+        ok = [r for r in ok if _client_of(r) == client]
     window = ok[-n:] if n > 0 else []
 
     durs: list[float] = []
@@ -580,6 +624,8 @@ def latency_stats(n: int = 200) -> dict[str, Any]:
         "stages": stages,
         "slowest": [slim(r) for r in slowest],
         "fastest": [slim(r) for r in fastest],
+        "client": client,
+        "clients": [c["client"] for c in client_breakdown(rows)],
     }
 
 
@@ -714,9 +760,10 @@ def api_tokens(days: int = Query(14, ge=7, le=60)):
 
 
 @app.get("/api/latency")
-def api_latency(n: int = Query(200, ge=20, le=2000)):
-    """最近 n 条成功请求的延迟分位数（P50/P90/P95/P99）与阶段瀑布数据"""
-    return latency_stats(n)
+def api_latency(n: int = Query(200, ge=20, le=2000), client: str = Query("")):
+    """最近 n 条成功请求的延迟分位数（P50/P90/P95/P99）与阶段瀑布数据；
+    client 非空时只统计该客户端（混合负载的分位数没有意义）"""
+    return latency_stats(n, client)
 
 
 @app.get("/api/logs")

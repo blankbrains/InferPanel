@@ -246,17 +246,13 @@ class Qwen4RequestLogger(CustomLogger):
         if not PREVIEW_ENABLED:
             in_prev = out_prev = reasoning_prev = None
         # 客户端标识（User-Agent，便于分辨 Claude Code / WorkBuddy / 脚本）
+        # 实测（litellm 1.114.x）：回调收到的 kwargs 里**没有** proxy_server_request，
+        # metadata 里也没有 user_agent；唯一可靠来源是 standard_logging_object["user_agent"]
+        # （由 litellm_pre_call_utils.request_routing_metadata 写入）。
+        # 旧实现读 proxy_server_request.headers 导致 6400+ 条记录 client 全为 null。
         ua = None
-        try:
-            psr = kwargs.get("proxy_server_request") or {}
-            hdrs = psr.get("headers") if isinstance(psr, dict) else None
-            if isinstance(hdrs, dict):
-                for hk, hv in hdrs.items():
-                    if str(hk).lower() == "user-agent":
-                        ua = str(hv)
-                        break
-        except Exception:
-            pass
+        if isinstance(slo, dict):
+            ua = slo.get("user_agent") or None
         return {
             "ts": et or time.time(),
             "id": kwargs.get("litellm_call_id") or slo.get("litellm_call_id") or slo.get("id"),

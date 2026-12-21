@@ -378,9 +378,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
           <table>
             <thead><tr>
               <th>时间</th><th>状态</th><th>模型</th><th class="num">提示</th><th class="num">输出</th><th class="num">合计</th>
-              <th class="num">缓存</th><th class="num">速度</th><th class="num">耗时</th><th>流式</th><th>类型</th><th>预览</th><th></th>
+              <th class="num">缓存</th><th class="num">TTFT</th><th class="num">速度</th><th class="num">耗时</th><th>预览</th><th></th>
             </tr></thead>
-            <tbody id="reqBodyFull"><tr><td colspan="13" class="empty">加载中…</td></tr></tbody>
+            <tbody id="reqBodyFull"><tr><td colspan="12" class="empty">加载中…</td></tr></tbody>
           </table>
         </div>
         <div class="pager" id="reqPager"></div>
@@ -472,7 +472,10 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
 
       <div class="card mt">
         <h3>延迟分位数 <span class="sub" id="latSub">最近 200 条成功请求 · P50 / P90 / P95 / P99</span>
-          <select id="latN" style="width:auto;margin-left:auto">
+          <select id="latClient" style="width:auto;margin-left:auto" title="按客户端分组：不同客户端负载形态差异大，混在一起的分位数没有意义">
+            <option value="all">全部客户端</option>
+          </select>
+          <select id="latN" style="width:auto">
             <option value="50">最近 50 条</option>
             <option value="200" selected>最近 200 条</option>
             <option value="500">最近 500 条</option>
@@ -1017,6 +1020,18 @@ const RQ = { recent: [], full: [], top: [] };
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function reqSpeed(r){ const d=Number(r.duration_s), c=Number(r.completion_tokens||0); return (d>0 && c>0) ? (c/d).toFixed(1) : "—"; }
 function statusTag(r){ return `<span class="tag ${r.status==="ok"?"ok":"err"}">${r.status==="ok"?"完成":"失败"}</span>`; }
+// TTFT 单元：单看绝对值没意义，"占总耗时多少"才是判断依据（占比高 = 慢在排队/prefill，不是慢在生成）
+function ttftCell(r){
+  if(r.status === "error") return "—";
+  const t = r.ttft_s;
+  if(t == null || isNaN(Number(t))) return '<span style="color:var(--dim)" title="旧记录未采集 TTFT，新请求会自动带上">—</span>';
+  const d = Number(r.duration_s||0), tf = Number(t);
+  if(d > 0 && tf >= d) return `<span class="warnline" title="非流式请求：TTFT 等于总耗时，没有逐字生成阶段">${tf.toFixed(2)}s</span>`;
+  const ratio = d > 0 ? tf/d : null;
+  const tip = ratio != null ? `占总耗时 ${pctStr(ratio)}` : "";
+  const slow = ratio != null && ratio >= 0.5;
+  return `<span${slow ? ` class="warnline"` : ""} title="${esc(tip)}">${tf.toFixed(2)}s</span>`;
+}
 function previewText(r, n=40){ const s = r.prompt_preview || r.response_preview || r.error || ""; return s ? String(s).replace(/\s+/g," ").slice(0,n) : "—"; }
 
 async function loadRequests(){
@@ -1063,7 +1078,7 @@ async function loadRequestsFull(){
     REQ.page = j.page; REQ.pages = j.pages; REQ.total = j.total;
     const tb = $("#reqBodyFull");
     if(!RQ.full.length){
-      tb.innerHTML = `<tr><td colspan="13" class="empty">${REQ.total===0 && (REQ.q||REQ.status!=="all") ? "没有符合条件的请求记录" : "暂无记录（通过网关发起一次对话后会出现）"}</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="12" class="empty">${REQ.total===0 && (REQ.q||REQ.status!=="all") ? "没有符合条件的请求记录" : "暂无记录（通过网关发起一次对话后会出现）"}</td></tr>`;
     }else{
       tb.innerHTML = RQ.full.map((r,i)=>{
         const dur = Number(r.duration_s);
@@ -1075,11 +1090,10 @@ async function loadRequestsFull(){
           <td class="num">${fmtInt(r.completion_tokens)}</td>
           <td class="num">${fmtInt(r.total_tokens != null ? r.total_tokens : (Number(r.prompt_tokens||0)+Number(r.completion_tokens||0)))}</td>
           <td class="num">${r.cached_tokens!=null ? fmtInt(r.cached_tokens) : "—"}</td>
+          <td class="num">${ttftCell(r)}</td>
           <td class="num">${reqSpeed(r)} tok/s</td>
           <td class="num">${dur?dur.toFixed(2)+"s":"—"}</td>
-          <td>${r.stream ? "是" : "否"}</td>
-          <td style="color:var(--dim)">${esc(r.call_type||"—")}</td>
-          <td style="color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis">${esc(previewText(r))}</td>
+          <td style="color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis" title="${esc((r.stream?"流式":"非流式")+(r.call_type?" · "+r.call_type:""))}">${esc(previewText(r))}</td>
           <td><button class="btn link" data-detail="${i}">详情</button></td>
         </tr>`;
       }).join("");
@@ -1430,11 +1444,24 @@ function drawLatHist(stages){
   ctx.textAlign="right"; ctx.fillText(max.toFixed(1)+"s", W-pr, H-2);
 }
 
+let LAT_clientsLoaded = false;
 async function loadLatency(){
   try{
     const n = Number($("#latN").value) || 200;
-    const r = await fetch("/api/latency?n="+n); const j = await r.json();
+    const client = ($("#latClient") && $("#latClient").value) || "all";
+    const qs = new URLSearchParams({n:String(n)});
+    if(client && client !== "all") qs.set("client", client);
+    const r = await fetch("/api/latency?"+qs.toString()); const j = await r.json();
     LAT.data = j; LAT.n = n;
+    // 客户端下拉：首次加载或用后列表变化时重建（保留当前选择）
+    const sel = $("#latClient");
+    if(sel && Array.isArray(j.clients)){
+      const cur = sel.value || "all";
+      const opts = ['<option value="all">全部客户端</option>']
+        .concat(j.clients.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`));
+      sel.innerHTML = opts.join("");
+      if([...sel.options].some(o=>o.value===cur)) sel.value = cur; else sel.value = "all";
+    }
     const g = $("#latGrid");
     if(!j || !j.n){
       g.innerHTML = `<div class="empty" style="grid-column:1/-1">窗口内暂无成功请求（失败请求不计入延迟统计）</div>`;
@@ -1444,13 +1471,15 @@ async function loadLatency(){
       return;
     }
     const D=j.duration, T=j.ttft, S=j.speed, F=j.stage_first, G=j.stage_gen;
+    const cBadge = (j.client && j.client !== "all")
+      ? ` <span class="tag ok" title="当前仅统计该客户端">${esc(j.client)}</span>` : "";
     g.innerHTML =
         latBlock("总耗时 duration", "s", D, {empty:"窗口内成功请求都没有耗时记录"})
       + latBlock("首字延迟 TTFT", "s", T, {empty:"窗口内请求未采集 TTFT（旧记录）"})
       + latBlock("生成速度", "tok/s", S, {empty:"窗口内没有带输出 token 的请求"})
       + latBlock("阶段① 首字（排队+prefill）", "s", F, {empty:"无法拆分阶段：缺 TTFT 或全部为非流式"})
       + latBlock("阶段② 生成（逐 token）", "s", G, {empty:"无非流式之外的可拆阶段"})
-      + `<div class="lat-card"><div class="lt"><b>样本口径</b><span>最近 ${fmtInt(j.n)} 条</span></div>
+      + `<div class="lat-card"><div class="lt"><b>样本口径</b><span>最近 ${fmtInt(j.n)} 条${cBadge}</span></div>
          <div class="lv" style="font-size:16px">${fmtInt(j.ok_total)}<small>条成功请求可选</small></div>
          <div style="font-size:11.5px;color:var(--dim);margin-top:7px;line-height:1.7">
            窗口取最近 ${fmtInt(j.n)} 条成功请求${j.skipped?`；其中 ${fmtInt(j.skipped)} 条无耗时已跳过`:""}。<br/>
@@ -1471,14 +1500,17 @@ async function loadLatency(){
         <td style="color:var(--muted);max-width:340px;overflow:hidden;text-overflow:ellipsis">${esc(s.preview||"—")}</td>
       </tr>`).join("");
     }
-    $("#latSub").textContent = `最近 ${fmtInt(j.n)} 条成功请求 · P50 / P90 / P95 / P99`;
+    const cSuffix = (j.client && j.client !== "all") ? ` · 客户端 ${j.client}` : "";
+    $("#latSub").textContent = `最近 ${fmtInt(j.n)} 条成功请求${cSuffix} · P50 / P90 / P95 / P99`;
     $("#latNote").textContent = `口径：仅 status=ok 的记录；TTFT 取自网关回调 completion_start_time；`
       + `阶段① = TTFT（网关排队 + prefill），阶段② = 总耗时 − TTFT（逐 token 生成）。`
+      + (j.client && j.client !== "all" ? ` 当前仅统计客户端「${j.client}」。` : "")
       + (j.stages && j.stages.length ? ` 可拆阶段的样本 ${fmtInt(j.stages.length)} 条。` : "");
   }catch(e){ /* 静默：看板刷新失败不打扰操作 */ }
 }
 $("#btnLatRefresh").onclick = loadLatency;
 $("#latN").onchange = loadLatency;
+$("#latClient").onchange = loadLatency;
 
 // ---------- config ----------
 function setSel(id, val){
