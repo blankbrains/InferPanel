@@ -119,17 +119,22 @@ def gpu_stats() -> dict[str, Any]:
 
 
 _cpu_prev: Optional[tuple[int, int]] = None
+_cpu_lock = threading.Lock()
 def cpu_pct() -> float:
+    """CPU 占用率（相对上次调用的增量）。
+    加锁保证「读快照 → 更新 _cpu_prev → 算差值」是原子的：/api/live 每 2 秒被前端轮询，
+    浏览器多标签页时会有并发调用，旧实现无锁会导致 dt 为负、CPU 曲线偶发掉 0。"""
     global _cpu_prev
     try:
         vals = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:]))
         idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
         total = sum(vals)
-        if _cpu_prev is None:
+        with _cpu_lock:
+            prev = _cpu_prev
             _cpu_prev = (total, idle)
+        if prev is None:
             return 0.0
-        dt, di = total - _cpu_prev[0], idle - _cpu_prev[1]
-        _cpu_prev = (total, idle)
+        dt, di = total - prev[0], idle - prev[1]
         return round(100.0 * (1 - di / dt), 1) if dt > 0 else 0.0
     except Exception:
         return 0.0
