@@ -1287,7 +1287,8 @@ function drawStackedBars(cvId, tipId, items, labelFn, opts={}){
     const d = hit.d;
     tip.innerHTML = `<b>${esc(opts.tipTitle ? opts.tipTitle(d) : labelFn(d,0))}</b><br>提示 ${toks(d.prompt)} · 输出 ${toks(d.completion)}<br>合计 ${toks(Number(d.prompt||0)+Number(d.completion||0))} tokens · 请求 ${fmtInt(d.requests)} 次`;
     tip.style.display="block";
-    tip.style.left = Math.min(rect.width-190, Math.max(0, hit.cx+10)) + "px";
+    // 窄容器（canvas < 200px）时 rect.width-190 为负会让 tooltip 溢出左侧，用 max(0,·) 兜底贴左
+    tip.style.left = Math.max(0, Math.min(rect.width-190, hit.cx+10)) + "px";
     tip.style.top = "8px";
   };
   cv.onmouseleave = ()=>{ tip.style.display="none"; };
@@ -1355,6 +1356,7 @@ async function loadTokens(){
     $("#tkCostSub").textContent = `累计约 ¥${Number(ALL.cost_ref_cny||0).toFixed(2)} · 本地推理实际电费远低于此`;
     // 负载画像：截断 / 工具调用 / 思考 token（数据来自后端 profile 聚合，全量口径）
     const P = j.profile || {};
+    const rt = Number(P.reasoning_tokens||0), ct = Number(P.completion_tokens||0);  // 提到外层，供下方画像块复用
     const truncEl = $("#tkTrunc"), truncSub = $("#tkTruncSub");
     if(truncEl){
       const tn = Number(P.truncated||0), tot = Number(P.total||0);
@@ -1370,7 +1372,6 @@ async function loadTokens(){
     }
     const rEl = $("#tkReason"), rSub = $("#tkReasonSub");
     if(rEl){
-      const rt = Number(P.reasoning_tokens||0), ct = Number(P.completion_tokens||0);
       rEl.textContent = ct > 0 ? pctStr(P.reasoning_ratio) : "—";
       rSub.textContent = ct > 0 ? `思考 ${toks(rt)} / 输出 ${toks(ct)} tokens` : "暂无输出 token";
     }
