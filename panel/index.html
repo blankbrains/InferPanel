@@ -1541,14 +1541,19 @@ async function loadLatency(){
       }
     }
     const g = $("#latGrid");
-    if(!j || !j.n){
-      g.innerHTML = `<div class="empty" style="grid-column:1/-1">窗口内暂无成功请求（失败请求不计入延迟统计）</div>`;
+    // 空状态判断用「实际可统计的样本数」（duration.n），而非窗口样本数（j.n）：
+    // 窗口里有样本但全部无有效耗时（duration_s 缺失/为 0，被 skipped）时，j.n>0 但 duration.n=0，
+    // 若只看 j.n 会显示「最近 N 条」却全是「暂无数据」，口径不一致误导用户。
+    const statN = j && j.duration ? j.duration.n : 0;
+    if(!j || !statN){
+      const skipTxt = (j && j.skipped) ? `（窗口内 ${fmtInt(j.n)} 条均无有效耗时，已跳过）` : "（失败请求不计入延迟统计）";
+      g.innerHTML = `<div class="empty" style="grid-column:1/-1">窗口内暂无可统计的请求${skipTxt}</div>`;
       drawLatHist([]);
       $("#latSlow").innerHTML = '<tr><td colspan="6" class="empty">暂无数据</td></tr>';
       // 标题行也要跟着清空，否则残留上一次的样本数（bug：筛到空结果时 latSub 不更新）
       const cSfx = (j && j.client && j.client !== "all") ? ` · 客户端 ${j.client}` : "";
-      $("#latSub").textContent = `窗口内 0 条成功请求${cSfx} · P50 / P90 / P95 / P99`;
-      $("#latNote").textContent = "统计口径：requests.jsonl 中 status=ok 的记录；TTFT 来自网关回调的 completion_start_time。";
+      $("#latSub").textContent = `窗口内 0 条可统计请求${cSfx} · P50 / P90 / P95 / P99`;
+      $("#latNote").textContent = "统计口径：requests.jsonl 中 status=ok 且有有效耗时的记录；TTFT 来自网关回调的 completion_start_time。";
       return;
     }
     const D=j.duration, T=j.ttft, S=j.speed, F=j.stage_first, G=j.stage_gen;
