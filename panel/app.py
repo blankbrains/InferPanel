@@ -339,9 +339,13 @@ _req_lock = threading.Lock()
 
 
 def load_requests() -> list[dict[str, Any]]:
-    """读取 requests.jsonl 全量（按 mtime+size 缓存，避免每次轮询重复解析）；按时间升序返回。
+    """读取 requests.jsonl **全量**（按 mtime+size 缓存，避免每次轮询重复解析）；按时间升序返回。
     加锁避免多标签页并发轮询时重复解析同一文件；
-    key 含 st_ino，日志轮转/重建（inode 变化）时强制重读。"""
+    key 含 st_ino，日志轮转/重建（inode 变化）时强制重读。
+
+    注意：这里**不做体积截断**（旧实现用 tail_file 限 32MB，超过后静默丢弃最早数据，
+    导致 Token 统计/延迟分位数悄悄缺失且无提示）。改为完整读取；文件极大时的内存压力
+    由调用方的轮询频率与面板提示兜底（见 req_store_stats）。"""
     try:
         st = REQ_LOG.stat()
     except Exception:
@@ -353,15 +357,41 @@ def load_requests() -> list[dict[str, Any]]:
         if _req_cache.get("key") == key:   # double-check：等锁期间别的请求可能已刷新
             return _req_cache["rows"]
         rows: list[dict[str, Any]] = []
-        for ln in tail_file(REQ_LOG, 200000, 32_000_000):
-            try:
-                r = json.loads(ln)
-            except Exception:
-                continue
-            if isinstance(r, dict):
-                rows.append(r)
+        try:
+            with REQ_LOG.open("r", encoding="utf-8", errors="replace") as f:
+                for ln in f:
+                    ln = ln.strip()
+                    if not ln:
+                        continue
+                    try:
+                        r = json.loads(ln)
+                    except Exception:
+                        continue
+                    if isinstance(r, dict):
+                        rows.append(r)
+        except Exception:
+            pass
         _req_cache.update({"key": key, "rows": rows})
     return rows
+
+
+def req_store_stats() -> dict[str, Any]:
+    """requests.jsonl 的存储状态（体积 / 行数 / 是否偏大），供面板提示。
+    旧实现超 32MB 静默截断丢最早数据；现已改为全量读取，但文件无限增长仍有内存与
+    轮询开销压力，这里把体积暴露出去，超过阈值时面板给出"建议归档/轮转"提示。"""
+    try:
+        st = REQ_LOG.stat()
+    except Exception:
+        return {"exists": False, "size_mib": 0.0, "lines": 0, "large": False}
+    size = st.st_size
+    # 行数用平均行宽估算太脆；直接复用已缓存的全量 rows 计数（load_requests 已解析过）
+    lines = len(_req_cache.get("rows") or []) or 0
+    return {
+        "exists": True,
+        "size_mib": round(size / 1048576, 2),
+        "lines": lines,
+        "large": size > 64 * 1048576,   # >64 MiB 视为偏大，建议归档
+    }
 
 
 def _req_num(r: dict[str, Any], k: str) -> int:
@@ -717,6 +747,7 @@ def live():
         "estimate": estimate(cfg),
         "totals": req_totals(),
         "recent_errors": recent_errors(),
+        "req_store": req_store_stats(),
     }
 
 

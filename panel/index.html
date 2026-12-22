@@ -300,7 +300,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
       <div class="grid4 mt">
         <div class="card metric"><div class="lab"><span>CPU 占用</span><span>%</span></div><div class="val" id="mCpu">—<small>%</small></div><div class="sub">系统总占用</div><div class="bar"><i id="barCpu"></i></div></div>
         <div class="card metric"><div class="lab"><span>系统内存</span><span id="mSysMemTotal">—</span></div><div class="val" id="mSysMem">—</div><div class="sub">engram 表放 CPU 内存时用这块</div><div class="bar blue"><i id="barSysMem"></i></div></div>
-        <div class="card metric"><div class="lab"><span>累计请求</span><span>次</span></div><div class="val" id="mReqs">0</div><div class="sub" id="mReqsSub">经网关的调用</div></div>
+        <div class="card metric"><div class="lab"><span>累计请求</span><span>次</span></div><div class="val" id="mReqs">0</div><div class="sub" id="mReqsSub">经网关的调用</div><div class="sub" id="mReqStore" style="margin-top:3px"></div></div>
         <div class="card metric"><div class="lab"><span>累计 Token</span><span>提示 + 输出</span></div><div class="val" id="mTokens">0</div><div class="sub" id="mTokensSub">—</div></div>
       </div>
 
@@ -897,6 +897,16 @@ function renderLive(d){
   const T = d.totals||{};
   $("#mReqs").textContent = fmtInt(T.requests);
   $("#mReqsSub").textContent = T.errors ? `其中失败 ${T.errors} 次` : "经网关的调用";
+  // 请求日志存储状态：体积偏大时提示归档（旧实现超 32MB 会静默丢最早数据，现已全量读取）
+  const RS = d.req_store||{};
+  const rsEl = $("#mReqStore");
+  if(rsEl){
+    if(RS.exists && RS.size_mib > 0){
+      rsEl.textContent = `日志 ${RS.size_mib} MiB · ${fmtInt(RS.lines)} 条`;
+      rsEl.className = RS.large ? "sub warnline" : "sub";
+      rsEl.title = RS.large ? "requests.jsonl 偏大，建议归档旧日志（面板已全量读取，不再截断）" : "";
+    }else{ rsEl.textContent = ""; }
+  }
   $("#mTokens").textContent = toks((T.prompt_tokens||0)+(T.completion_tokens||0));
   $("#mTokensSub").textContent = `提示 ${toks(T.prompt_tokens)} · 输出 ${toks(T.completion_tokens)}`;
   // 最近 1 小时错误提示条
@@ -1467,6 +1477,9 @@ async function loadLatency(){
       g.innerHTML = `<div class="empty" style="grid-column:1/-1">窗口内暂无成功请求（失败请求不计入延迟统计）</div>`;
       drawLatHist([]);
       $("#latSlow").innerHTML = '<tr><td colspan="6" class="empty">暂无数据</td></tr>';
+      // 标题行也要跟着清空，否则残留上一次的样本数（bug：筛到空结果时 latSub 不更新）
+      const cSfx = (j && j.client && j.client !== "all") ? ` · 客户端 ${j.client}` : "";
+      $("#latSub").textContent = `窗口内 0 条成功请求${cSfx} · P50 / P90 / P95 / P99`;
       $("#latNote").textContent = "统计口径：requests.jsonl 中 status=ok 的记录；TTFT 来自网关回调的 completion_start_time。";
       return;
     }
