@@ -1253,7 +1253,7 @@ function drawStackedBars(cvId, tipId, items, labelFn, opts={}){
     const hit = geo.find(g=>mx>=g.x-g.w*0.25 && mx<=g.x+g.w*1.25);
     if(!hit){ tip.style.display="none"; return; }
     const d = hit.d;
-    tip.innerHTML = `<b>${esc(opts.tipTitle ? opts.tipTitle(d) : labelFn(d,0))}</b><br>提示 ${fmtInt(d.prompt)} · 输出 ${fmtInt(d.completion)}<br>合计 ${fmtInt(Number(d.prompt||0)+Number(d.completion||0))} tokens · 请求 ${fmtInt(d.requests)} 次`;
+    tip.innerHTML = `<b>${esc(opts.tipTitle ? opts.tipTitle(d) : labelFn(d,0))}</b><br>提示 ${toks(d.prompt)} · 输出 ${toks(d.completion)}<br>合计 ${toks(Number(d.prompt||0)+Number(d.completion||0))} tokens · 请求 ${fmtInt(d.requests)} 次`;
     tip.style.display="block";
     tip.style.left = Math.min(rect.width-190, Math.max(0, hit.cx+10)) + "px";
     tip.style.top = "8px";
