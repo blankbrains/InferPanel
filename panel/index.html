@@ -1373,7 +1373,7 @@ $("#tokDays").onchange = loadTokens;
 
 // ---------- 延迟分位数看板 ----------
 // 只看成功请求：失败请求的 duration 是"多久报错"，混进来会把 P99 拉成噪声
-let LAT = { data:null, n:200 };
+let LAT = { data:null, n:200, clientsKey:null };
 
 function latCell(k, v, cls){
   return `<div class="lat-cell ${cls||""}"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`;
@@ -1463,14 +1463,18 @@ async function loadLatency(){
     if(client && client !== "all") qs.set("client", client);
     const r = await fetch("/api/latency?"+qs.toString()); const j = await r.json();
     LAT.data = j; LAT.n = n;
-    // 客户端下拉：首次加载或用后列表变化时重建（保留当前选择）
+    // 客户端下拉：仅当列表真正变化时才重建（避免 15s 轮询打断用户正在展开的选择）
     const sel = $("#latClient");
     if(sel && Array.isArray(j.clients)){
-      const cur = sel.value || "all";
-      const opts = ['<option value="all">全部客户端</option>']
-        .concat(j.clients.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`));
-      sel.innerHTML = opts.join("");
-      if([...sel.options].some(o=>o.value===cur)) sel.value = cur; else sel.value = "all";
+      const key = j.clients.join("|");
+      if(key !== LAT.clientsKey){
+        LAT.clientsKey = key;
+        const cur = sel.value || "all";
+        const opts = ['<option value="all">全部客户端</option>']
+          .concat(j.clients.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`));
+        sel.innerHTML = opts.join("");
+        if([...sel.options].some(o=>o.value===cur)) sel.value = cur; else sel.value = "all";
+      }
     }
     const g = $("#latGrid");
     if(!j || !j.n){
