@@ -709,6 +709,32 @@ def token_stats(days: int = 14) -> dict[str, Any]:
     models = sorted((dict(model=m, **_bucket_out(b)) for m, b in models_map.items()),
                     key=lambda x: x["total"], reverse=True)
     top_today = sorted(today_rows, key=lambda x: int(x.get("total_tokens") or 0), reverse=True)[:8]
+
+    # 观测维度聚合（数据早已采集，此前只在逐条详情里可见，没有汇总视图）：
+    #   truncated  = finish_reason=length 的输出被 max_tokens 截断（质量隐患，需醒目）
+    #   tool_calls = 工具调用请求（agent 负载占比）
+    #   reasoning  = 思考 token 总量及占输出 token 的比例（思考模式使用情况）
+    trunc_n = tool_n = 0
+    reasoning_tok = completion_tok = 0
+    for r in rows:
+        fr = r.get("finish_reason")
+        if fr == "length":
+            trunc_n += 1
+        elif fr == "tool_calls":
+            tool_n += 1
+        try:
+            reasoning_tok += int(r.get("reasoning_tokens") or 0)
+            completion_tok += int(r.get("completion_tokens") or 0)
+        except Exception:
+            pass
+    profile = {
+        "truncated": trunc_n,
+        "tool_calls": tool_n,
+        "reasoning_tokens": reasoning_tok,
+        "completion_tokens": completion_tok,
+        "reasoning_ratio": round(reasoning_tok / completion_tok, 4) if completion_tok > 0 else 0,
+        "total": len(rows),
+    }
     return {
         "now": now,
         "today": today_d.isoformat(),
@@ -722,6 +748,7 @@ def token_stats(days: int = 14) -> dict[str, Any]:
         "hourly": [dict(hour=h, **_bucket_out(hourly[h])) for h in range(24)],
         "models": models,
         "top_today": top_today,
+        "profile": profile,
         "cost_ref": {"in_per_m": COST_IN_PER_M, "out_per_m": COST_OUT_PER_M},
         "cost_note": "按 Qwen4-35B-A3B 云端单价估算：输入 ¥0.4 / 百万 tokens，输出 ¥2.4 / 百万 tokens（仅作参考）",
     }

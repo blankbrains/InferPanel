@@ -378,9 +378,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
           <table>
             <thead><tr>
               <th>时间</th><th>状态</th><th>模型</th><th class="num">提示</th><th class="num">输出</th><th class="num">合计</th>
-              <th class="num">缓存</th><th class="num">TTFT</th><th class="num">速度</th><th class="num">耗时</th><th>预览</th><th></th>
+              <th class="num">缓存</th><th class="num">TTFT</th><th class="num">速度</th><th class="num">耗时</th><th>结束</th><th>预览</th><th></th>
             </tr></thead>
-            <tbody id="reqBodyFull"><tr><td colspan="12" class="empty">加载中…</td></tr></tbody>
+            <tbody id="reqBodyFull"><tr><td colspan="13" class="empty">加载中…</td></tr></tbody>
           </table>
         </div>
         <div class="pager" id="reqPager"></div>
@@ -441,6 +441,28 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
             <div class="lab"><span>参考云端费用</span><span>今日 / 累计</span></div>
             <div class="val" id="tkCost">—</div>
             <div class="sub" id="tkCostSub">—</div>
+          </div>
+        </div>
+        <div class="grid4 mt">
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>输出被截断</span><span>finish=length</span></div>
+            <div class="val" id="tkTrunc">—</div>
+            <div class="sub" id="tkTruncSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>工具调用占比</span><span>tool_calls</span></div>
+            <div class="val" id="tkTool">—</div>
+            <div class="sub" id="tkToolSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>思考 Token 占比</span><span>reasoning / 输出</span></div>
+            <div class="val" id="tkReason">—</div>
+            <div class="sub" id="tkReasonSub">—</div>
+          </div>
+          <div class="card metric" style="background:var(--card2)">
+            <div class="lab"><span>负载画像</span><span>全量请求</span></div>
+            <div class="val" id="tkProfileHint" style="font-size:15px">—</div>
+            <div class="sub" id="tkProfileSub">—</div>
           </div>
         </div>
       </div>
@@ -1043,6 +1065,15 @@ function ttftCell(r){
   return `<span${slow ? ` class="warnline"` : ""} title="${esc(tip)}">${tf.toFixed(2)}s</span>`;
 }
 function previewText(r, n=40){ const s = r.prompt_preview || r.response_preview || r.error || ""; return s ? String(s).replace(/\s+/g," ").slice(0,n) : "—"; }
+// 结束原因标记：length=被 max_tokens 截断（输出不完整，质量隐患，需醒目）；tool_calls=工具调用（正常）
+function finishTag(r){
+  const f = r.finish_reason;
+  if(!f) return '<span style="color:var(--dim)">—</span>';
+  if(f === "length") return '<span class="tag err" title="输出被 max_tokens 截断，内容不完整">截断</span>';
+  if(f === "tool_calls") return '<span class="tag" title="模型返回工具调用">工具</span>';
+  if(f === "stop") return '<span class="tag ok" title="正常结束">完成</span>';
+  return `<span class="tag" title="${esc(f)}">${esc(f.slice(0,8))}</span>`;
+}
 
 async function loadRequests(){
   try{
@@ -1088,7 +1119,7 @@ async function loadRequestsFull(){
     REQ.page = j.page; REQ.pages = j.pages; REQ.total = j.total;
     const tb = $("#reqBodyFull");
     if(!RQ.full.length){
-      tb.innerHTML = `<tr><td colspan="12" class="empty">${REQ.total===0 && (REQ.q||REQ.status!=="all") ? "没有符合条件的请求记录" : "暂无记录（通过网关发起一次对话后会出现）"}</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="13" class="empty">${REQ.total===0 && (REQ.q||REQ.status!=="all") ? "没有符合条件的请求记录" : "暂无记录（通过网关发起一次对话后会出现）"}</td></tr>`;
     }else{
       tb.innerHTML = RQ.full.map((r,i)=>{
         const dur = Number(r.duration_s);
@@ -1103,6 +1134,7 @@ async function loadRequestsFull(){
           <td class="num">${ttftCell(r)}</td>
           <td class="num">${reqSpeed(r)} tok/s</td>
           <td class="num">${dur?dur.toFixed(2)+"s":"—"}</td>
+          <td>${finishTag(r)}</td>
           <td style="color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis" title="${esc((r.stream?"流式":"非流式")+(r.call_type?" · "+r.call_type:""))}">${esc(previewText(r))}</td>
           <td><button class="btn link" data-detail="${i}">详情</button></td>
         </tr>`;
@@ -1321,6 +1353,37 @@ async function loadTokens(){
     $("#tkTodayCacheSub").textContent = hasCache ? `命中 ${toks(T.cached)} / 提示 ${toks(T.prompt)}` : "旧记录未采集缓存命中；新请求开始记录";
     $("#tkCost").textContent = "¥" + Number(T.cost_ref_cny||0).toFixed(2);
     $("#tkCostSub").textContent = `累计约 ¥${Number(ALL.cost_ref_cny||0).toFixed(2)} · 本地推理实际电费远低于此`;
+    // 负载画像：截断 / 工具调用 / 思考 token（数据来自后端 profile 聚合，全量口径）
+    const P = j.profile || {};
+    const truncEl = $("#tkTrunc"), truncSub = $("#tkTruncSub");
+    if(truncEl){
+      const tn = Number(P.truncated||0), tot = Number(P.total||0);
+      truncEl.textContent = fmtInt(tn);
+      truncEl.style.color = tn > 0 ? "var(--red)" : "var(--green)";
+      truncSub.textContent = tot ? `占全部请求 ${pctStr(tn/tot)}（输出被 max_tokens 截断，内容不完整）` : "暂无请求";
+    }
+    const toolEl = $("#tkTool"), toolSub = $("#tkToolSub");
+    if(toolEl){
+      const cn = Number(P.tool_calls||0), tot = Number(P.total||0);
+      toolEl.textContent = tot ? pctStr(cn/tot) : "—";
+      toolSub.textContent = tot ? `${fmtInt(cn)} / ${fmtInt(tot)} 次为工具调用（agent 负载）` : "暂无请求";
+    }
+    const rEl = $("#tkReason"), rSub = $("#tkReasonSub");
+    if(rEl){
+      const rt = Number(P.reasoning_tokens||0), ct = Number(P.completion_tokens||0);
+      rEl.textContent = ct > 0 ? pctStr(P.reasoning_ratio) : "—";
+      rSub.textContent = ct > 0 ? `思考 ${toks(rt)} / 输出 ${toks(ct)} tokens` : "暂无输出 token";
+    }
+    const phEl = $("#tkProfileHint"), phSub = $("#tkProfileSub");
+    if(phEl){
+      const tot = Number(P.total||0);
+      if(!tot){ phEl.textContent = "—"; phSub.textContent = "暂无请求"; }
+      else{
+        const toolPct = P.total ? (P.tool_calls||0)/P.total : 0;
+        phEl.textContent = toolPct >= 0.5 ? "Agent 工具型" : "对话型";
+        phSub.textContent = `工具 ${pctStr(toolPct)} · 截断 ${fmtInt(P.truncated||0)} 条 · 思考占比 ${ct>0?pctStr(P.reasoning_ratio):"—"}`;
+      }
+    }
     // daily chart
     $("#tkDailySub").textContent = `近 ${days} 天 · 提示 + 输出堆叠（悬停看明细）`;
     drawStackedBars("#tokDaily", "#tokDailyTip", j.daily || [], d=>String(d.date||"").slice(5),
