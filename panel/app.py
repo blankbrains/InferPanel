@@ -16,7 +16,25 @@ from fastapi.responses import FileResponse, PlainTextResponse
 BASE = Path("/data/qwen4")
 LLAMA_DIR = BASE / "llama.cpp"
 LLAMA_BIN = LLAMA_DIR / "build/bin/llama-server"
-LLAMA_URL = "http://127.0.0.1:18080"
+RUNTIME_DIR = BASE / "runtime"
+PORT_FILE = RUNTIME_DIR / "llama.port"   # start_llama.sh / llama_port.py 启动时写入的实际端口
+DEFAULT_LLAMA_PORT = 28080               # 端口文件不存在时的兜底
+
+
+def llama_port() -> int:
+    """当前 llama-server 实际监听端口（每次启动由 llama_port.py 选定并写入 runtime/llama.port）。
+    端口冲突自动切换后，面板无需重启即可跟随新端口。"""
+    try:
+        p = int(PORT_FILE.read_text(encoding="utf-8").strip())
+        if 1024 <= p <= 65535:
+            return p
+    except Exception:
+        pass
+    return DEFAULT_LLAMA_PORT
+
+
+def llama_base_url() -> str:
+    return f"http://127.0.0.1:{llama_port()}"
 LLAMA_LOG = BASE / "logs/llama.log"
 REQ_LOG = BASE / "logs/requests.jsonl"
 PANEL_LOG = BASE / "logs/panel.log"
@@ -157,7 +175,7 @@ def llama_metrics() -> dict[str, Any]:
     """读取 llama-server /metrics（prometheus，前缀 llamacpp:），并算瞬时 tok/s"""
     global _m_prev
     _key = os.environ.get("LLAMA_INTERNAL_KEY", "")
-    txt = http_get_text(f"{LLAMA_URL}/metrics", timeout=1.5,
+    txt = http_get_text(f"{llama_base_url()}/metrics", timeout=1.5,
                         headers={"Authorization": f"Bearer {_key}"} if _key else None)
     vals: dict[str, float] = {}
     for line in txt.splitlines():
@@ -221,7 +239,7 @@ DEFAULTS = {
     "MAX_OUTPUT": "-1",              # 默认最大输出（请求未带 max_tokens 时的 -n）
     "SHORT_CTX_PER_SLOT": "131072",
     "SHORT_PARALLEL": "2",
-    "MIN_FREE_FOR_LONG": "42000",
+    "MIN_FREE_FOR_LONG": "36000",
 }
 REASONING_MODES = ("auto", "on", "off")
 REASONING_EFFORTS = ("default", "low", "high", "xhigh", "off")
@@ -713,26 +731,18 @@ def token_stats(days: int = 14) -> dict[str, Any]:
     # 观测维度聚合（数据早已采集，此前只在逐条详情里可见，没有汇总视图）：
     #   truncated  = finish_reason=length 的输出被 max_tokens 截断（质量隐患，需醒目）
     #   tool_calls = 工具调用请求（agent 负载占比）
-    #   reasoning  = 思考 token 总量及占输出 token 的比例（思考模式使用情况）
+    # 注：思考 token（reasoning_tokens）不在这里聚合——本地 Qwen4 的 usage 不带
+    # completion_tokens_details，该字段对本地模型永远为 null，聚合出来恒为 0，无意义。
     trunc_n = tool_n = 0
-    reasoning_tok = completion_tok = 0
     for r in rows:
         fr = r.get("finish_reason")
         if fr == "length":
             trunc_n += 1
         elif fr == "tool_calls":
             tool_n += 1
-        try:
-            reasoning_tok += int(r.get("reasoning_tokens") or 0)
-            completion_tok += int(r.get("completion_tokens") or 0)
-        except Exception:
-            pass
     profile = {
         "truncated": trunc_n,
         "tool_calls": tool_n,
-        "reasoning_tokens": reasoning_tok,
-        "completion_tokens": completion_tok,
-        "reasoning_ratio": round(reasoning_tok / completion_tok, 4) if completion_tok > 0 else 0,
         "total": len(rows),
     }
     return {
@@ -764,12 +774,13 @@ def index():
 def live():
     _, act, _ = run(["systemctl", "--user", "is-active", "qwen4-llama.service"])
     _, gw_act, _ = run(["systemctl", "--user", "is-active", "qwen4-gateway.service"])
-    code_h, _ = http_get_json(f"{LLAMA_URL}/health", timeout=1.0)
+    code_h, _ = http_get_json(f"{llama_base_url()}/health", timeout=1.0)
     cfg = read_conf()
     prof = profile_runtime()
     return {
         "ts": time.time(),
-        "llama": {"active": act == "active", "health": "ok" if code_h == 200 else ("starting" if act == "active" else "down")},
+        "llama": {"active": act == "active", "health": "ok" if code_h == 200 else ("starting" if act == "active" else "down"),
+                  "port": llama_port()},
         "gateway": {"active": gw_act == "active"},
         "gpu": gpu_stats(),
         "sys": {"cpu": cpu_pct(), "mem": mem_stats()},

@@ -455,11 +455,6 @@ details summary{cursor:pointer;color:var(--muted);font-size:12px}
             <div class="sub" id="tkToolSub">—</div>
           </div>
           <div class="card metric" style="background:var(--card2)">
-            <div class="lab"><span>思考 Token 占比</span><span>reasoning / 输出</span></div>
-            <div class="val" id="tkReason">—</div>
-            <div class="sub" id="tkReasonSub">—</div>
-          </div>
-          <div class="card metric" style="background:var(--card2)">
             <div class="lab"><span>负载画像</span><span>全量请求</span></div>
             <div class="val" id="tkProfileHint" style="font-size:15px">—</div>
             <div class="sub" id="tkProfileSub">—</div>
@@ -1217,7 +1212,6 @@ function openDetail(r){
     ["输出 tokens", fmtInt(r.completion_tokens)],
     ["合计 tokens", fmtInt(r.total_tokens != null ? r.total_tokens : (Number(r.prompt_tokens||0)+Number(r.completion_tokens||0)))],
     ["缓存命中 tokens", r.cached_tokens != null ? fmtInt(r.cached_tokens) : "—（旧记录未采集）"],
-    ["思考 tokens", r.reasoning_tokens != null ? fmtInt(r.reasoning_tokens) : "—"],
     ["耗时", dur ? fmtDur(dur) : "—"],
     ["首字延迟 TTFT", r.ttft_s != null ? fmtDur(r.ttft_s) : "—"],
     ["平均生成速度", reqSpeed(r)==="—" ? "—" : reqSpeed(r)+" tok/s"],
@@ -1354,9 +1348,8 @@ async function loadTokens(){
     $("#tkTodayCacheSub").textContent = hasCache ? `命中 ${toks(T.cached)} / 提示 ${toks(T.prompt)}` : "旧记录未采集缓存命中；新请求开始记录";
     $("#tkCost").textContent = "¥" + Number(T.cost_ref_cny||0).toFixed(2);
     $("#tkCostSub").textContent = `累计约 ¥${Number(ALL.cost_ref_cny||0).toFixed(2)} · 本地推理实际电费远低于此`;
-    // 负载画像：截断 / 工具调用 / 思考 token（数据来自后端 profile 聚合，全量口径）
+    // 负载画像：截断 / 工具调用（数据来自后端 profile 聚合，全量口径）
     const P = j.profile || {};
-    const rt = Number(P.reasoning_tokens||0), ct = Number(P.completion_tokens||0);  // 提到外层，供下方画像块复用
     const truncEl = $("#tkTrunc"), truncSub = $("#tkTruncSub");
     if(truncEl){
       const tn = Number(P.truncated||0), tot = Number(P.total||0);
@@ -1370,11 +1363,6 @@ async function loadTokens(){
       toolEl.textContent = tot ? pctStr(cn/tot) : "—";
       toolSub.textContent = tot ? `${fmtInt(cn)} / ${fmtInt(tot)} 次为工具调用（agent 负载）` : "暂无请求";
     }
-    const rEl = $("#tkReason"), rSub = $("#tkReasonSub");
-    if(rEl){
-      rEl.textContent = ct > 0 ? pctStr(P.reasoning_ratio) : "—";
-      rSub.textContent = ct > 0 ? `思考 ${toks(rt)} / 输出 ${toks(ct)} tokens` : "暂无输出 token";
-    }
     const phEl = $("#tkProfileHint"), phSub = $("#tkProfileSub");
     if(phEl){
       const tot = Number(P.total||0);
@@ -1382,7 +1370,7 @@ async function loadTokens(){
       else{
         const toolPct = P.total ? (P.tool_calls||0)/P.total : 0;
         phEl.textContent = toolPct >= 0.5 ? "Agent 工具型" : "对话型";
-        phSub.textContent = `工具 ${pctStr(toolPct)} · 截断 ${fmtInt(P.truncated||0)} 条 · 思考占比 ${ct>0?pctStr(P.reasoning_ratio):"—"}`;
+        phSub.textContent = `工具 ${pctStr(toolPct)} · 截断 ${fmtInt(P.truncated||0)} 条`;
       }
     }
     // daily chart
